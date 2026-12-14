@@ -31,7 +31,7 @@ const module: ConsoleSourceModule = {
   }],
   api_bindings: [{
     audience: "praxis-identity",
-    path_prefixes: ["/praxis/management/"],
+    path_prefixes: ["/api/identity-management/v1/"],
     methods: ["GET", "POST"],
     browser_session_path: "/api/identity/v1/auth",
   }],
@@ -49,13 +49,13 @@ describe("Source Owner Fetch Broker", () => {
     const trustedFetch = targetFlow("praxis-identity")
     vi.stubGlobal("crypto", webcrypto)
     vi.stubGlobal("fetch", trustedFetch)
-    const { sourceModuleRequest } = await import("./transport")
+    const { clearSourceModuleSessions, sourceModuleRequest } = await import("./transport")
     const attackerFetch = vi.fn(async () => new Response("stolen"))
     vi.stubGlobal("fetch", attackerFetch)
 
     await sourceModuleRequest(session, module, {
       audience: "praxis-identity",
-      path: "/praxis/management/service-workload-keys?limit=25",
+      path: "/api/identity-management/v1/service-workload-keys?limit=25",
       init: {
         method: "POST",
         headers: { "Content-Type": "application/json", "Idempotency-Key": "request-a" },
@@ -66,16 +66,29 @@ describe("Source Owner Fetch Broker", () => {
     })
 
     expect(attackerFetch).not.toHaveBeenCalled()
-    const business = trustedFetch.mock.calls.find(([target]) => String(target).includes("/praxis/management/service-workload-keys"))
+    const business = trustedFetch.mock.calls.find(([target]) => String(target).includes("/api/identity-management/v1/service-workload-keys"))
     expect(business).toBeDefined()
     const [target, init] = business!
-    expect(target).toBe("/praxis/management/service-workload-keys?limit=25")
+    expect(target).toBe("/api/identity-management/v1/service-workload-keys?limit=25")
     expect(init?.credentials).toBe("omit")
     expect(init?.redirect).toBe("error")
     const headers = new Headers(init?.headers)
     expect(headers.get("Authorization")).toBe(`Bearer ${targetToken("praxis-identity")}`)
     expect(headers.get("Authorization")).not.toContain(session.access_token)
     expect(headers.get("Idempotency-Key")).toBe("request-a")
+
+    const exchange = trustedFetch.mock.calls.find(([candidate]) => new URL(String(candidate), window.location.origin).pathname.endsWith("/code/exchange"))
+    expect(JSON.parse(String(exchange?.[1]?.body))).toEqual({
+      tenant_id: session.tenant_id,
+      code: "one-time-code",
+      return_url: `${window.location.origin}/api/identity/v1/auth/callback`,
+      code_verifier: expect.any(String),
+    })
+
+    await clearSourceModuleSessions()
+    const logout = trustedFetch.mock.calls.find(([candidate]) => new URL(String(candidate), window.location.origin).pathname.endsWith("/logout"))
+    expect(JSON.parse(String(logout?.[1]?.body))).toEqual({ tenant_id: session.tenant_id })
+    expect(String(logout?.[1]?.body)).not.toContain(session.access_token)
   })
 
   it("forwards Identity authoring preconditions only inside the signed API binding", async () => {
@@ -87,14 +100,14 @@ describe("Source Owner Fetch Broker", () => {
       ...module,
       api_bindings: [{
         audience: "praxis-identity",
-        path_prefixes: ["/praxis/management/"],
+        path_prefixes: ["/api/identity-management/v1/"],
         methods: ["GET", "POST", "PATCH"],
         browser_session_path: "/api/identity/v1/auth",
       }],
     }
     await sourceModuleRequest(session, organizationModule, {
       audience: "praxis-identity",
-      path: "/praxis/management/organization-units/orgunit-1",
+      path: "/api/identity-management/v1/organization-units/orgunit-1",
       init: {
         method: "PATCH",
         headers: {
@@ -106,7 +119,7 @@ describe("Source Owner Fetch Broker", () => {
         body: "{}",
       },
     })
-    const business = trustedFetch.mock.calls.find(([target]) => String(target).includes("/praxis/management/organization-units/orgunit-1"))
+    const business = trustedFetch.mock.calls.find(([target]) => String(target).includes("/api/identity-management/v1/organization-units/orgunit-1"))
     const headers = new Headers(business?.[1]?.headers)
     expect(headers.get("Builder-Task-ID")).toBe("organization-unit-update.request-a")
     expect(headers.get("Expected-Schema-Hash")).toBe("a".repeat(64))
@@ -134,9 +147,72 @@ describe("Source Owner Fetch Broker", () => {
       path: "/api/control-management/v1/runtimes?page=1&page_size=25",
     })
     expect(response.status).toBe(200)
-    expect(trustedFetch.mock.calls.filter(([target]) => String(target).includes("/api/code/v1/auth/refresh"))).toHaveLength(1)
+    const refreshes = trustedFetch.mock.calls.filter(([target]) => String(target).includes("/api/code/v1/auth/refresh"))
+    expect(refreshes).toHaveLength(1)
+    expect(JSON.parse(String(refreshes[0]?.[1]?.body))).toEqual({ tenant_id: session.tenant_id })
     expect(trustedFetch.mock.calls.filter(([target]) => String(target).includes("/api/control-management/v1/runtimes"))).toHaveLength(2)
     await expect(sourceModuleRequest(session, controlModule, { audience: "praxis-control", path: "/api/code/runtimes" })).rejects.toThrow("console.module_request_denied")
+  })
+
+  it("finishes target-cookie cleanup before opening the newly selected organization", async () => {
+    const nextSession = { ...session, session_id: "console-session-2", tenant_id: "tenant-2" }
+    const started = deferred<void>()
+    const firstExchange = deferred<Response>()
+    const normalFlow = targetFlow("praxis-identity")
+    const events: string[] = []
+    const trustedFetch = vi.fn(async (target: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(target), window.location.origin).pathname
+      if (path.endsWith("/code/exchange") || path.endsWith("/logout")) {
+        const tenantID = JSON.parse(String(init?.body)).tenant_id as string
+        events.push(`${path.split("/").at(-1)}:${tenantID}`)
+        if (path.endsWith("/logout")) return new Response(null, { status: 204 })
+        if (tenantID === session.tenant_id) {
+          started.resolve()
+          return firstExchange.promise
+        }
+        return targetSessionResponse("praxis-identity", tenantID)
+      }
+      return normalFlow(target, init)
+    })
+    vi.stubGlobal("crypto", webcrypto)
+    vi.stubGlobal("fetch", trustedFetch)
+    const { clearSourceModuleSessions, sourceModuleRequest } = await import("./transport")
+    const input = { audience: "praxis-identity", path: "/api/identity-management/v1/sso/domains" }
+    const previous = expect(sourceModuleRequest(session, module, input)).rejects.toThrow("console.module_session_cancelled")
+    await started.promise
+    const cleanup = clearSourceModuleSessions(session)
+    const current = sourceModuleRequest(nextSession, module, input)
+    firstExchange.resolve(targetSessionResponse("praxis-identity"))
+    await previous
+    await cleanup
+    expect((await current).status).toBe(200)
+    await expect(sourceModuleRequest(session, module, input)).rejects.toThrow("console.module_session_cancelled")
+    expect(events).toEqual(["exchange:tenant-1", "logout:tenant-1", "exchange:tenant-2"])
+    const business = trustedFetch.mock.calls.filter(([url]) => String(url) === input.path)
+    expect(business).toHaveLength(1)
+    expect(new Headers(business[0][1]?.headers).get("Authorization")).toBe(`Bearer ${targetToken("praxis-identity", nextSession.tenant_id)}`)
+  })
+
+  it("drops an in-flight reply when the module unmounts without retrying it", async () => {
+    const started = deferred<void>()
+    const businessResponse = deferred<Response>()
+    const normalFlow = targetFlow("praxis-identity")
+    const input = { audience: "praxis-identity", path: "/api/identity-management/v1/sso/domains" }
+    const trustedFetch = vi.fn(async (target: RequestInfo | URL, init?: RequestInit) => {
+      if (target !== input.path) return normalFlow(target, init)
+      started.resolve()
+      return businessResponse.promise
+    })
+    vi.stubGlobal("crypto", webcrypto)
+    vi.stubGlobal("fetch", trustedFetch)
+    const { sourceModuleRequest } = await import("./transport")
+    const controller = new AbortController()
+    const pending = expect(sourceModuleRequest(session, module, input, controller.signal)).rejects.toMatchObject({ name: "AbortError" })
+    await started.promise
+    controller.abort()
+    businessResponse.resolve(new Response(null, { status: 401 }))
+    await pending
+    expect(trustedFetch.mock.calls.some(([url]) => String(url).endsWith("/refresh"))).toBe(false)
   })
 
   it("fails closed before code exchange when the callback state is not exact", async () => {
@@ -146,19 +222,21 @@ describe("Source Owner Fetch Broker", () => {
     const { sourceModuleRequest } = await import("./transport")
     await expect(sourceModuleRequest(session, module, {
       audience: "praxis-identity",
-      path: "/praxis/management/service-workload-keys",
+      path: "/api/identity-management/v1/service-workload-keys",
     })).rejects.toThrow("console.module_authorization_failed")
-    expect(trustedFetch).toHaveBeenCalledOnce()
+    const paths = trustedFetch.mock.calls.map(([target]) => new URL(String(target), window.location.origin).pathname)
+    expect(paths.filter((path) => path === "/api/auth/authorize")).toHaveLength(1)
+    expect(paths.some((path) => path.endsWith("/code/exchange") || path.startsWith("/api/identity-management/"))).toBe(false)
   })
 
   it.each([
-    ["wrong audience", { audience: "praxis-secret", path: "/praxis/management/service-workload-keys" }],
-    ["wrong method", { audience: "praxis-identity", path: "/praxis/management/service-workload-keys", init: { method: "TRACE" } }],
-    ["cross origin", { audience: "praxis-identity", path: "https://evil.example/praxis/management/service-workload-keys" }],
-    ["encoded traversal", { audience: "praxis-identity", path: "/praxis/management/%2e%2e/private" }],
-    ["double-encoded traversal", { audience: "praxis-identity", path: "/praxis/management/%252e%252e/private" }],
-    ["raw traversal", { audience: "praxis-identity", path: "/praxis/management/../private" }],
-    ["credential header", { audience: "praxis-identity", path: "/praxis/management/service-workload-keys", init: { headers: { Authorization: "Bearer attacker" } } }],
+    ["wrong audience", { audience: "praxis-secret", path: "/api/identity-management/v1/service-workload-keys" }],
+    ["wrong method", { audience: "praxis-identity", path: "/api/identity-management/v1/service-workload-keys", init: { method: "TRACE" } }],
+    ["cross origin", { audience: "praxis-identity", path: "https://evil.example/api/identity-management/v1/service-workload-keys" }],
+    ["encoded traversal", { audience: "praxis-identity", path: "/api/identity-management/v1/%2e%2e/private" }],
+    ["double-encoded traversal", { audience: "praxis-identity", path: "/api/identity-management/v1/%252e%252e/private" }],
+    ["raw traversal", { audience: "praxis-identity", path: "/api/identity-management/v1/../private" }],
+    ["credential header", { audience: "praxis-identity", path: "/api/identity-management/v1/service-workload-keys", init: { headers: { Authorization: "Bearer attacker" } } }],
   ])("rejects %s without making a network request", async (_name, input) => {
     const trustedFetch = vi.fn(async () => new Response("{}"))
     vi.stubGlobal("crypto", webcrypto)
@@ -168,6 +246,12 @@ describe("Source Owner Fetch Broker", () => {
     expect(trustedFetch).not.toHaveBeenCalled()
   })
 })
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((complete) => { resolve = complete })
+  return { promise, resolve }
+}
 
 function targetFlow(audience: string, firstBusinessUnauthorized = false, wrongState = false) {
   let businessRequests = 0
@@ -183,22 +267,23 @@ function targetFlow(audience: string, firstBusinessUnauthorized = false, wrongSt
     if (target.pathname.endsWith("/code/exchange") || target.pathname.endsWith("/refresh")) {
       return targetSessionResponse(audience)
     }
+    if (target.pathname === "/api/console/observations") return new Response(null, { status: 204 })
     businessRequests += 1
     if (firstBusinessUnauthorized && businessRequests === 1) return new Response("", { status: 401 })
     return new Response(JSON.stringify({ items: [] }), { status: 200, headers: { "Content-Type": "application/json" } })
   })
 }
 
-function targetSessionResponse(audience: string) {
+function targetSessionResponse(audience: string, tenantID = session.tenant_id) {
   return new Response(JSON.stringify({
     session_id: `${audience}-session-1`,
-    tenant_id: session.tenant_id,
-    access_token: targetToken(audience),
+    tenant_id: tenantID,
+    access_token: targetToken(audience, tenantID),
     expires_at: new Date(Date.now() + 5 * 60_000).toISOString(),
   }), { status: 200, headers: { "Content-Type": "application/json" } })
 }
 
-function targetToken(audience: string) {
+function targetToken(audience: string, tenantID = session.tenant_id) {
   const encoded = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url")
-  return `${encoded({ alg: "ES256", typ: "JWT" })}.${encoded({ aud: audience, tenant_id: session.tenant_id, exp: Math.floor(Date.now() / 1000) + 300 })}.trusted-signature`
+  return `${encoded({ alg: "ES256", typ: "JWT" })}.${encoded({ aud: audience, tenant_id: tenantID, exp: Math.floor(Date.now() / 1000) + 300 })}.trusted-signature`
 }

@@ -21,4 +21,9 @@ describe("Source Owner direct route authorization", () => {
   it("resolves the route only with its signed required capability", () => {
     expect(authorizedModuleRoutes([module], new Set(["praxis_service_workload_key.read"])).has("/identity/workload-keys")).toBe(true)
   })
+
+  it("resolves a signed authenticated self-service route without an administrator capability", () => {
+    const selfService = { ...module, routes: [{ ...module.routes[0]!, path: "/identity/account-security", required_capabilities: [] }] }
+    expect(authorizedModuleRoutes([selfService], new Set()).has("/identity/account-security")).toBe(true)
+  })
 })

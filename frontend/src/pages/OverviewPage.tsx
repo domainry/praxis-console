@@ -1,97 +1,93 @@
-import { useEffect, useState } from "react"
-import { AlertCircle, CheckCircle2, CircleDot, RefreshCw, ShieldCheck } from "lucide-react"
+import { ArrowRight, BriefcaseBusiness } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
-import { describeSurfaceFailure, FailureNotice, SurfaceState, type SurfaceFailure } from "@/components/SurfaceState"
-import { projectClient, type ConsoleOverview, type ProjectStatus } from "@/project-client"
+import { SurfaceState } from "@/components/SurfaceState"
+import { shellMessage } from "@/locales"
+import type { SupportedLocale } from "@/modules/contracts"
+import type { NavigationGroup } from "@/navigation"
 
-const metricLabels: Record<string, string> = {
-  "enterprise-settings": "企业设置",
-  devices: "活跃设备",
-  "role-modules": "职业模块",
-  "client-policies": "客户端策略",
-  "asset-bindings": "资产绑定",
-  organizations: "组织",
-  members: "成员",
-  budgets: "预算",
-  risks: "安全风险",
-  health_issues: "运行异常",
-}
-
-const metricRoutes: Record<string, string> = {
-  organizations: "organizations", members: "members",
-  budgets: "budgets", risks: "guard", health_issues: "analytics",
-}
-
-export function OverviewPage({ onNavigate }: { onNavigate: (key: string) => void }) {
-  const [status, setStatus] = useState<ProjectStatus | null>(null)
-  const [overview, setOverview] = useState<ConsoleOverview | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [failure, setFailure] = useState<SurfaceFailure | null>(null)
-
-  function load() {
-    setLoading(true)
-    setFailure(null)
-    void Promise.all([projectClient.status(), projectClient.overview()])
-      .then(([nextStatus, nextOverview]) => { setStatus(nextStatus); setOverview(nextOverview) })
-      .catch((cause) => setFailure(describeSurfaceFailure(cause, "无法读取企业总览")))
-      .finally(() => setLoading(false))
-  }
-
-  useEffect(load, [])
+export function OverviewPage({
+  groups,
+  onNavigate,
+  locale,
+  displayName,
+  organization,
+  catalogStatus,
+  retryCatalog,
+}: {
+  groups: NavigationGroup[]
+  onNavigate: (key: string) => void
+  locale: SupportedLocale
+  displayName: string
+  organization: string
+  catalogStatus: "loading" | "ready" | "failed"
+  retryCatalog: () => void
+}) {
+  const managementGroups = groups
+    .map((group) => ({ ...group, items: group.items.filter((item) => item.key !== "overview") }))
+    .filter((group) => group.items.length > 0)
 
   return (
     <div className="workspace-page overview-page">
-      <header className="page-heading">
+      <header className="page-heading overview-heading">
         <div>
-          <p className="page-eyebrow">Enterprise Console</p>
-          <h1>组织与职业能力的共同控制面</h1>
-          <p>身份、平台策略和跨模块资产在这里汇聚；代码、会话正文、Secret 和执行状态仍留在各自的 Source Owner。</p>
+          <p className="page-eyebrow">{shellMessage(locale, "overview.eyebrow")}</p>
+          <h1>{shellMessage(locale, "overview.title", { name: displayName })}</h1>
+          <p>{shellMessage(locale, "overview.description", { organization })}</p>
         </div>
-        <Button variant="outline" onClick={load} disabled={loading}><RefreshCw />刷新事实</Button>
       </header>
 
-      {failure && overview && <div className={`notice ${failure.tone === "conflict" ? "warning" : "danger"}`} role="alert"><AlertCircle /><span><strong>{failure.title}</strong> · {failure.description}</span><Button variant="outline" size="sm" onClick={load}>重试</Button></div>}
-
-      {loading && !overview ? <SurfaceState tone="loading" title="正在读取企业总览" description="正在汇聚 Console 与各 Source Owner 的权威事实。" /> : failure && !overview ? <SurfaceState tone={failure.tone} title={failure.title} description={failure.description} action={load} actionLabel="重试" /> : <>
-      <section className="connection-summary" aria-label="Console 连接状态">
-        <div className="connection-indicator"><span className={status ? "is-ready" : ""}><CircleDot /></span><div><strong>{status ? `已连接 ${status.project_name}` : loading ? "正在读取 Console 状态" : "Console 状态未知"}</strong><small>{status ? `项目 ${status.project_key} · 单进程组合模式` : "连接恢复后自动显示权威事实"}</small></div></div>
-        <div className="boundary-note"><ShieldCheck /><span><strong>最小数据边界</strong><small>Console 只保存编排与绑定，不上传代码、Prompt、模型回复或 Secret 明文。</small></span></div>
-      </section>
-
-      <section className="overview-section" aria-labelledby="console-assets-title">
-        <div className="section-heading"><div><h2 id="console-assets-title">Console 自有事实</h2><p>每个数字直接来自当前租户的运行时记录，不由前端拼接。</p></div></div>
-        <div className="metric-grid">
-          {loading && !overview ? Array.from({ length: 5 }, (_, index) => <div className="metric-item skeleton" key={index} />) : Object.entries(overview?.counts ?? {}).map(([key, metric]) => (
-            <button className="metric-item" key={key} disabled={metric.status !== "ready"} onClick={() => onNavigate(metricRoutes[key] ?? key)}>
-              <span>{metricLabels[key] ?? key}</span>
-              <strong>{metric.status === "ready" ? metric.value : "—"}</strong>
-              <small>{metric.status === "ready" ? <CheckCircle2 /> : <AlertCircle />}{metric.source_owner} · {sourceStatus(metric.status)}</small>
-            </button>
-          ))}
-        </div>
-      </section>
-
-      <section className="overview-columns">
-        <article className="overview-section">
-          <div className="section-heading"><div><h2>Source Owner 连接</h2><p>跨模块数字只展示来源和连接状态，详情回到权威服务。</p></div></div>
-          <div className="source-list">
-            {(overview?.external_sources ?? []).map((source) => (
-              <div key={source.key}><span className="source-icon">{source.status === "ready" || source.status === "configured" ? <CheckCircle2 /> : <AlertCircle />}</span><div><strong>{sourceName(source.key)}</strong><code>{source.source_owner}</code></div><span className="source-state">{sourceStatus(source.status)}</span></div>
-            ))}
-            {!loading && !overview?.external_sources.length && <p className="empty-inline">暂时没有可用的外部事实来源。</p>}
+      <section className="overview-section" aria-labelledby="management-areas-title">
+        <div className="section-heading">
+          <div>
+            <h2 id="management-areas-title">{shellMessage(locale, "overview.sectionTitle")}</h2>
+            <p>{shellMessage(locale, "overview.sectionDescription")}</p>
           </div>
-        </article>
+        </div>
+
+        {catalogStatus === "loading" ? (
+          <SurfaceState tone="loading" title={shellMessage(locale, "module.loading")} />
+        ) : catalogStatus === "failed" ? (
+          <SurfaceState tone="error" title={shellMessage(locale, "module.catalogFailed")} action={retryCatalog} actionLabel={shellMessage(locale, "module.retry")} />
+        ) : managementGroups.length > 0 ? (
+          <div className="management-directory">
+            {managementGroups.map((group) => (
+              <section className="management-group" key={group.key} aria-labelledby={`management-group-${group.key}`}>
+                <header>
+                  <h3 id={`management-group-${group.key}`}>{group.label}</h3>
+                  <span>{group.items.length}</span>
+                </header>
+                <div>
+                  {group.items.map((item) => {
+                    const Icon = item.icon
+                    return (
+                      <Button
+                        unstyled
+                        type="button"
+                        className="management-link"
+                        key={item.key}
+                        aria-label={`${shellMessage(locale, "overview.open")} ${item.label}`}
+                        onClick={() => onNavigate(item.key)}
+                      >
+                        <span aria-hidden="true"><Icon /></span>
+                        <strong>{item.label}</strong>
+                        <ArrowRight aria-hidden="true" />
+                      </Button>
+                    )
+                  })}
+                </div>
+              </section>
+            ))}
+          </div>
+        ) : (
+          <SurfaceState
+            tone="empty"
+            icon={<BriefcaseBusiness />}
+            title={shellMessage(locale, "overview.emptyTitle")}
+            description={shellMessage(locale, "overview.emptyDescription")}
+          />
+        )}
       </section>
-      </>}
     </div>
   )
-}
-
-function sourceName(key: string) {
-  return ({ organizations: "组织", members: "成员", notifications: "通知", models: "模型", secrets: "密钥", risks: "安全风险", health_issues: "运行异常" } as Record<string, string>)[key] ?? key
-}
-
-function sourceStatus(value: string) {
-  return ({ ready: "可追溯", configured: "已配置", unavailable: "当前无权或不可用", not_connected: "尚未接入" } as Record<string, string>)[value] ?? value
 }

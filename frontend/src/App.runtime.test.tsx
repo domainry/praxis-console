@@ -1,90 +1,106 @@
+import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 
 import { cleanup, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import App from "./App"
+import { parseModuleCatalog } from "./modules/contracts"
 
-const runtimeOrigin = (process.env.PRAXIS_RUNTIME_ORIGIN ?? "").replace(/\/$/, "")
+const { fetchRuntime, nativeFetch } = vi.hoisted(() => {
+  const nativeFetch = globalThis.fetch.bind(globalThis)
+  const fetchRuntime = vi.fn<typeof globalThis.fetch>()
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => fetchRuntime(input, init))
+  return { fetchRuntime, nativeFetch }
+})
+
+const runtimeOrigin = process.env.PRAXIS_RUNTIME_ORIGIN ?? ""
 const credentialPath = process.env.PRAXIS_RUNTIME_CREDENTIAL ?? ""
+
+beforeEach(() => {
+  window.history.replaceState(null, "", "/")
+  window.localStorage.setItem("praxis.console.locale", "zh-CN")
+})
 
 afterEach(() => {
   cleanup()
-  vi.unstubAllGlobals()
+  window.localStorage.clear()
+  fetchRuntime.mockReset()
 })
 
-describe.runIf(Boolean(runtimeOrigin && credentialPath))("real Runtime foundation journey", () => {
-  it("drives login, mandatory password change, protected ProjectHTTP, refresh, and logout from rendered controls", async () => {
+describe.runIf(Boolean(runtimeOrigin && credentialPath))("real Console and Identity journey", () => {
+  it("finds enterprise sign-in options and opens the fixed development administrator’s management directory", async () => {
+    const origin = new URL(runtimeOrigin)
+    if (origin.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(origin.hostname)) {
+      throw new Error("The runtime test requires a loopback development endpoint")
+    }
     const credential = JSON.parse(readFileSync(credentialPath, "utf8")) as {
-      tenant_id: string
       login_id: string
       initial_password: string
       must_change_password: boolean
     }
-    expect(credential.must_change_password).toBe(true)
+    if (credential.must_change_password !== false) throw new Error("The runtime test requires a development account without password rotation")
 
-    const nativeFetch = globalThis.fetch
     const cookies = new Map<string, string>()
-    const requests: Array<{ method: string; path: string; headers: Headers }> = []
-    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init: RequestInit = {}) => {
-      const url = new URL(String(input), runtimeOrigin)
+    const requests: Array<{ path: string; method: string; bearer: boolean; status: number }> = []
+    fetchRuntime.mockImplementation(async (input, init = {}) => {
+      const url = new URL(String(input), origin)
+      if (url.origin !== origin.origin) throw new Error("The runtime test only sends requests to the configured local gateway")
       const headers = new Headers(init.headers)
-      if (cookies.size) headers.set("Cookie", [...cookies].map(([key, value]) => `${key}=${value}`).join("; "))
-      requests.push({ method: init.method ?? "GET", path: url.pathname, headers: new Headers(headers) })
+      const useCookie = init.credentials === "include" && url.pathname.startsWith("/api/auth/")
+      if (useCookie && cookies.size) headers.set("Cookie", [...cookies].map(([name, value]) => `${name}=${value}`).join("; "))
       const response = await nativeFetch(url, { ...init, headers })
-      const setCookies = typeof response.headers.getSetCookie === "function"
-        ? response.headers.getSetCookie()
-        : (response.headers.get("set-cookie") ? [response.headers.get("set-cookie") as string] : [])
-      for (const value of setCookies) {
-        const [pair] = value.split(";", 1)
-        const separator = pair.indexOf("=")
-        if (separator > 0) cookies.set(pair.slice(0, separator).trim(), pair.slice(separator + 1).trim())
+      requests.push({
+        path: url.pathname, method: init.method ?? "GET", bearer: headers.has("Authorization"), status: response.status,
+      })
+      if (useCookie) {
+        for (const entry of response.headers.getSetCookie()) {
+          const [pair] = entry.split(";", 1)
+          const separator = pair.indexOf("=")
+          if (separator <= 0) continue
+          const name = pair.slice(0, separator)
+          const value = pair.slice(separator + 1)
+          if (value) cookies.set(name, value)
+          else cookies.delete(name)
+        }
+      }
+      if (url.pathname === "/api/console/modules" && response.ok) {
+        const catalog = parseModuleCatalog(await response.clone().json())
+        const identity = catalog.modules.find((module) => module.module_key === "praxis-identity")
+        if (!identity) throw new Error("The signed catalog does not contain the Identity module")
+        const artifact = await nativeFetch(new URL(identity.frontend_entry, origin))
+        if (!artifact.ok || createHash("sha256").update(Buffer.from(await artifact.arrayBuffer())).digest("hex") !== identity.content_digest_sha256) {
+          throw new Error("The local gateway did not serve the signed Identity artifact")
+        }
       }
       return response
     })
 
     const user = userEvent.setup()
     render(<App />)
-    await screen.findByRole("heading", { name: "登录 Domainry" })
+    await user.click(await screen.findByRole("button", { name: "企业登录" }))
+    await user.type(screen.getByRole("textbox", { name: "企业域名" }), "no-login-source.example.com")
+    await user.click(screen.getByRole("button", { name: "查找登录方式" }))
+    expect(await screen.findByText(/该域名暂无可用/)).toBeInTheDocument()
+    expect(requests).toContainEqual({ path: "/api/auth/providers/discover", method: "POST", bearer: false, status: 200 })
+    await user.click(screen.getByRole("button", { name: "使用密码登录" }))
     await user.type(screen.getByLabelText("登录账号"), credential.login_id)
-    await user.click(screen.getByLabelText("密码"))
-    await user.paste(credential.initial_password)
+    await user.type(screen.getByLabelText("密码"), credential.initial_password)
     await user.click(screen.getByRole("button", { name: "登录" }))
 
-    expect(await screen.findByRole("heading", { name: "首次登录，请更新密码" })).toBeInTheDocument()
-    expect(screen.queryByRole("navigation", { name: "企业控制台导航" })).not.toBeInTheDocument()
-    expect(requests.some(({ path }) => path === "/api/project/status")).toBe(false)
-
-    await user.click(screen.getByLabelText("当前初始化密码"))
-    await user.paste(credential.initial_password)
-    await user.type(screen.getByLabelText("新密码", { exact: true }), "Verified@2026!")
-    await user.type(screen.getByLabelText("确认新密码"), "Verified@2026!")
-    await user.click(screen.getByRole("button", { name: "更新密码并继续" }))
-
-    expect(await screen.findByText(/已连接 Praxis Console/)).toBeInTheDocument()
-    const passwordChanges = requests.filter(({ path }) => path === "/api/auth/change-password")
-    expect(passwordChanges).toHaveLength(1)
-    expect(passwordChanges[0].method).toBe("POST")
-    expect(passwordChanges[0].headers.get("Authorization")).toMatch(/^Bearer /)
-    expect(passwordChanges[0].headers.get("X-Tenant-ID")).toBe(credential.tenant_id)
-    expect(passwordChanges[0].headers.get("Idempotency-Key")).toMatch(/^product-password-change-/)
-    const statusRequest = requests.find(({ path }) => path === "/api/project/status")
-    expect(statusRequest?.method).toBe("GET")
-    expect(statusRequest?.headers.get("Authorization")).toMatch(/^Bearer /)
-    expect(statusRequest?.headers.get("X-Tenant-ID")).toBe(credential.tenant_id)
+    expect(await screen.findByRole("heading", { name: /欢迎回来/ })).toBeInTheDocument()
+    expect(await screen.findByRole("button", { name: "打开 单点登录" })).toBeInTheDocument()
+    expect(requests).toContainEqual({ path: "/api/console/modules", method: "GET", bearer: true, status: 200 })
 
     cleanup()
     render(<App />)
-    expect(await screen.findByText(/已连接 Praxis Console/)).toBeInTheDocument()
-    expect(requests.filter(({ path }) => path === "/api/auth/refresh").length).toBeGreaterThanOrEqual(2)
+    expect(await screen.findByRole("button", { name: "打开 单点登录" })).toBeInTheDocument()
+    expect(requests).toContainEqual({ path: "/api/auth/refresh", method: "POST", bearer: false, status: 200 })
 
-    await user.click(screen.getByRole("button", { name: "用户菜单" }))
-    await user.click(screen.getByRole("button", { name: "退出登录" }))
-    await screen.findByRole("heading", { name: "登录 Domainry" })
-    cleanup()
-    render(<App />)
-    await screen.findByRole("heading", { name: "登录 Domainry" })
-    await waitFor(() => expect(requests.some(({ path }) => path === "/api/auth/logout")).toBe(true))
+    await user.click(screen.getByRole("button", { name: "个人中心" }))
+    await user.click(screen.getByRole("menuitem", { name: "退出登录" }))
+    await screen.findByRole("heading", { name: "登录 Praxis" })
+    await waitFor(() => expect(requests.some(({ path, status }) => path === "/api/auth/logout" && status === 204)).toBe(true))
   })
 })

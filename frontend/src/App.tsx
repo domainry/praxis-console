@@ -1,9 +1,12 @@
-import { FormEvent, useEffect, useState } from "react"
+import { FormEvent, useEffect, useRef, useState } from "react"
 import { Building2, ChevronDown } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { ConfirmationProvider } from "@/components/ConfirmationDialog"
+import { Select } from "@/components/ui/select"
+import { languageOptions, shellMessage } from "@/locales"
+import type { SupportedLocale } from "@/modules/contracts"
+import { resolveShellLocale, saveShellLocale } from "@/modules/locale"
 
 import {
   authClient,
@@ -16,92 +19,106 @@ import {
   type IdentityTenantMembership,
 } from "./auth-client"
 import { EnterpriseShell } from "./EnterpriseShell"
-import { projectClient, type IntegrationOAuthAuthorizationSession } from "./project-client"
-import { ensureWebDevice } from "./web-device"
+import { reportConsoleObservation } from "./monitoring"
 
-type OAuthCallbackPayload = { state: string; code?: string; error?: string }
-type IdentityCallbackPayload = { state: string; code?: string; error?: string }
 type IdentityProviderLoginState = { provider: string; state: string; returnURL: string }
 
-const IDENTITY_PROVIDER_LOGIN_KEY = "domainry.identity.provider_login"
+const IDENTITY_PROVIDER_LOGIN_KEY = "praxis.identity.provider_login"
 
-let capturedOAuthCallback: OAuthCallbackPayload | null | undefined
-let oauthCallbackCompletion: Promise<IntegrationOAuthAuthorizationSession> | null = null
-let capturedIdentityCallback: IdentityCallbackPayload | null | undefined
-let identityCallbackCompletion: Promise<IdentitySession> | null = null
+class ProductMessageError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "ProductMessageError"
+  }
+}
+
+function productMessage(cause: unknown, fallback: string): string {
+  return cause instanceof ProductMessageError ? cause.message : fallback
+}
 
 function identityReturnURL() {
   return `${window.location.origin}/auth/callback`
 }
 
-function identityCallbackPayload() {
-  if (capturedIdentityCallback !== undefined) return capturedIdentityCallback
+async function completeIdentityCallback(locale: SupportedLocale): Promise<IdentitySession> {
   const query = new URLSearchParams(window.location.search)
-  const state = query.get("state")?.trim() ?? ""
-  const code = query.get("code")?.trim() ?? ""
-  const error = query.get("error")?.trim() ?? ""
-  capturedIdentityCallback = state ? { state, ...(code ? { code } : {}), ...(error ? { error } : {}) } : null
-  const referrer = document.createElement("meta")
-  referrer.name = "referrer"
-  referrer.content = "no-referrer"
-  document.head.append(referrer)
   window.history.replaceState(null, "", "/")
-  return capturedIdentityCallback
+  const serialized = window.sessionStorage.getItem(IDENTITY_PROVIDER_LOGIN_KEY)
+  window.sessionStorage.removeItem(IDENTITY_PROVIDER_LOGIN_KEY)
+  const states = query.getAll("state")
+  if (states.length !== 1 || !validCallbackValue(states[0])) {
+    throw new ProductMessageError(shellMessage(locale, "auth.errorCallbackStateMissing"))
+  }
+  if (!serialized) throw new ProductMessageError(shellMessage(locale, "auth.errorStateExpired"))
+  let pending: IdentityProviderLoginState | null
+  try {
+    pending = JSON.parse(serialized) as IdentityProviderLoginState | null
+  } catch {
+    throw new ProductMessageError(shellMessage(locale, "auth.errorStateInvalid"))
+  }
+  if (!pending?.provider || pending.state !== states[0] || pending.returnURL !== identityReturnURL()) {
+    throw new ProductMessageError(shellMessage(locale, "auth.errorStateMismatch"))
+  }
+  const errors = query.getAll("error")
+  if (errors.length) throw new ProductMessageError(shellMessage(locale, "auth.errorProviderRejected"))
+  const codes = query.getAll("code")
+  if (codes.length !== 1 || !validCallbackValue(codes[0])) {
+    throw new ProductMessageError(shellMessage(locale, "auth.errorCallbackCodeMissing"))
+  }
+  return authClient.exchangeAuthorizationCode(codes[0], pending.returnURL)
 }
 
-function completeIdentityCallback(payload: IdentityCallbackPayload) {
-  identityCallbackCompletion ??= (async () => {
-    const serialized = window.sessionStorage.getItem(IDENTITY_PROVIDER_LOGIN_KEY)
-    window.sessionStorage.removeItem(IDENTITY_PROVIDER_LOGIN_KEY)
-    if (!serialized) throw new Error("企业登录状态已失效，请重新发起登录")
-    let pending: IdentityProviderLoginState
-    try {
-      pending = JSON.parse(serialized) as IdentityProviderLoginState
-    } catch {
-      throw new Error("企业登录状态无效，请重新发起登录")
-    }
-    if (!pending.provider || pending.state !== payload.state || pending.returnURL !== identityReturnURL()) {
-      throw new Error("企业登录状态不匹配，请重新发起登录")
-    }
-    if (payload.error) throw new Error(`企业身份提供方拒绝了登录：${payload.error}`)
-    if (!payload.code) throw new Error("企业登录回调缺少一次性授权码")
-    return authClient.exchangeAuthorizationCode(payload.code, pending.returnURL)
-  })()
-  return identityCallbackCompletion
-}
-
-function oauthCallbackPayload() {
-  if (capturedOAuthCallback !== undefined) return capturedOAuthCallback
-  const query = new URLSearchParams(window.location.search)
-  const state = query.get("state")?.trim() ?? ""
-  const code = query.get("code")?.trim() ?? ""
-  const error = query.get("error")?.trim() ?? ""
-  capturedOAuthCallback = state ? { state, ...(code ? { code } : {}), ...(error ? { error } : {}) } : null
-  const referrer = document.createElement("meta")
-  referrer.name = "referrer"
-  referrer.content = "no-referrer"
-  document.head.append(referrer)
-  window.history.replaceState(null, "", `${window.location.pathname}#integrations`)
-  return capturedOAuthCallback
-}
-
-function completeOAuthCallback(payload: OAuthCallbackPayload) {
-  oauthCallbackCompletion ??= projectClient.integration.completeOAuthAuthorization(payload)
-  return oauthCallbackCompletion
+function validCallbackValue(value: string): boolean {
+  return value.length > 0 && value.length <= 2_048 && !/[\s\u0000-\u001f\u007f]/.test(value)
 }
 
 type AuthState =
   | { kind: "loading" }
+  | { kind: "signing-out" }
   | { kind: "anonymous"; message?: string }
   | { kind: "tenant-selection"; memberships: IdentityTenantMembership[]; expiresAt: string }
   | { kind: "authenticated"; session: IdentitySession }
 
+function LanguageSelector({ locale, onChange }: { locale: SupportedLocale; onChange: (locale: SupportedLocale) => void }) {
+  const options = languageOptions.map((option) => ({
+    value: option.locale,
+    label: option.label,
+    lang: option.locale,
+  }))
+  return (
+    <div className="auth-language-switcher">
+      <label className="sr-only" htmlFor="interface-language">{shellMessage(locale, "language.label")}</label>
+      <Select
+        unstyled
+        id="interface-language"
+        aria-label={shellMessage(locale, "language.label")}
+        value={locale}
+        options={options}
+        onChange={(event) => onChange(event.target.value as SupportedLocale)}
+      />
+    </div>
+  )
+}
+
+type LocalizedNotice =
+  | { kind: "key"; key: Parameters<typeof shellMessage>[1]; params?: Record<string, string> }
+  | { kind: "text"; text: string }
+
+function renderNotice(locale: SupportedLocale, notice: LocalizedNotice | null): string {
+  if (!notice) return ""
+  return notice.kind === "key" ? shellMessage(locale, notice.key, notice.params) : notice.text
+}
+
 function LoginPage({
   initialMessage,
+  locale,
+  onLocaleChange,
   onAuthenticated,
   onTenantSelection,
 }: {
   initialMessage?: string
+  locale: SupportedLocale
+  onLocaleChange: (locale: SupportedLocale) => void
   onAuthenticated: (session: IdentitySession) => void
   onTenantSelection: (selection: IdentityTenantSelectionRequired) => void
 }) {
@@ -110,29 +127,51 @@ function LoginPage({
   const [showPassword, setShowPassword] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [providerSubmitting, setProviderSubmitting] = useState("")
-  const [providers, setProviders] = useState<IdentityProvider[]>([])
+  const [enterprise, setEnterprise] = useState(false)
+  const [domain, setDomain] = useState("")
+  const [discovery, setDiscovery] = useState<{ domain: string; providers: IdentityProvider[] } | null>(null)
   const [challenge, setChallenge] = useState<IdentityProviderChallenge | null>(null)
   const [verificationCode, setVerificationCode] = useState("")
-  const [error, setError] = useState(initialMessage ?? "")
+  const [notice, setNotice] = useState<LocalizedNotice | null>(initialMessage ? { kind: "text", text: initialMessage } : null)
+  const error = renderNotice(locale, notice)
 
-  useEffect(() => {
-    let active = true
-    void authClient.providers()
-      .then((values) => {
-        if (active) setProviders(values.filter((provider) => provider.type !== "password" && provider.key !== "local"))
-      })
-      .catch(() => undefined)
-    return () => { active = false }
-  }, [])
+  function switchLoginMethod() {
+    setEnterprise(!enterprise)
+    setShowPassword(false)
+    setPassword("")
+    setDiscovery(null)
+    setNotice(null)
+  }
+
+  async function discoverEnterpriseProviders(event: FormEvent) {
+    event.preventDefault()
+    const requestedDomain = domain.trim()
+    if (!requestedDomain.includes(".") || /[\s/@:\\]/.test(requestedDomain)) {
+      setNotice({ kind: "key", key: "auth.enterpriseDomainInvalid" })
+      return
+    }
+    setSubmitting(true)
+    setDiscovery(null)
+    setNotice(null)
+    try {
+      const providers = await authClient.discoverEnterpriseProviders(requestedDomain)
+      setDiscovery({ domain: requestedDomain, providers })
+    } catch (cause) {
+      const key = cause instanceof IdentityError && cause.status === 400 ? "auth.enterpriseDomainInvalid" : "auth.enterpriseLookupFailed"
+      setNotice({ kind: "key", key })
+    } finally {
+      setSubmitting(false)
+    }
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (!login.trim() || !password) {
-      setError("请输入登录账号和密码")
+      setNotice({ kind: "key", key: "auth.errorCredentials" })
       return
     }
     setSubmitting(true)
-    setError("")
+    setNotice(null)
     try {
       onAuthenticated(await authClient.login(login.trim(), password))
     } catch (cause) {
@@ -142,7 +181,7 @@ function LoginPage({
       } else if (cause instanceof IdentityTenantSelectionRequired) {
         onTenantSelection(cause)
       } else {
-        setError(cause instanceof Error ? cause.message : "登录失败，请稍后重试")
+        setNotice({ kind: "key", key: "auth.errorLogin" })
       }
     } finally {
       setSubmitting(false)
@@ -152,32 +191,33 @@ function LoginPage({
   async function verify(event: FormEvent) {
     event.preventDefault()
     if (!challenge || !verificationCode.trim()) {
-      setError("请输入身份验证码")
+      setNotice({ kind: "key", key: "auth.errorCode" })
       return
     }
     setSubmitting(true)
-    setError("")
+    setNotice(null)
     try {
       onAuthenticated(await authClient.verifyProvider(challenge.provider, challenge.state, verificationCode.trim()))
     } catch (cause) {
       if (cause instanceof IdentityChallengeRequired) setChallenge(cause.challenge)
       else if (cause instanceof IdentityTenantSelectionRequired) onTenantSelection(cause)
-      else setError(cause instanceof Error ? cause.message : "身份验证失败，请重新输入验证码")
+      else setNotice({ kind: "key", key: "auth.errorVerify" })
     } finally {
       setSubmitting(false)
     }
   }
 
   async function startProvider(provider: IdentityProvider) {
+    if (!discovery) return
     setProviderSubmitting(provider.key)
-    setError("")
+    setNotice(null)
     try {
       const returnURL = identityReturnURL()
-      const providerChallenge = await authClient.startProvider(provider.key, returnURL)
-      if (!providerChallenge.auth_url) throw new Error(`${provider.label || provider.key} 没有返回可用的授权地址`)
+      const providerChallenge = await authClient.startProvider(provider.key, returnURL, discovery.domain)
+      if (!providerChallenge.auth_url) throw new ProductMessageError(shellMessage(locale, "auth.errorProviderURLMissing", { provider: provider.label || provider.key }))
       const authorizationURL = new URL(providerChallenge.auth_url)
-      if ((authorizationURL.protocol !== "https:" && authorizationURL.protocol !== "http:") || authorizationURL.username || authorizationURL.password) {
-        throw new Error(`${provider.label || provider.key} 返回了不安全的授权地址`)
+      if (authorizationURL.protocol !== "https:" || authorizationURL.username || authorizationURL.password) {
+        throw new ProductMessageError(shellMessage(locale, "auth.errorProviderURLUnsafe", { provider: provider.label || provider.key }))
       }
       window.sessionStorage.setItem(IDENTITY_PROVIDER_LOGIN_KEY, JSON.stringify({
         provider: provider.key,
@@ -186,38 +226,51 @@ function LoginPage({
       } satisfies IdentityProviderLoginState))
       window.location.assign(authorizationURL.href)
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "无法发起企业登录")
+      if (cause instanceof ProductMessageError) {
+        setNotice({ kind: "text", text: cause.message })
+      } else {
+        setNotice({ kind: "key", key: "auth.errorProviderStart" })
+      }
       setProviderSubmitting("")
     }
   }
 
   return (
     <main className="login-page">
-      <aside className="login-story" aria-label="产品介绍">
-        <span className="product-mark" aria-hidden="true">D</span>
-        <p className="eyebrow">Praxis Console</p>
-        <h1>一套身份，连接每一种职业环境。</h1>
-        <p>从工程研发开始，把组织、角色、设备与通知统一在同一个可信控制面。</p>
+      <LanguageSelector locale={locale} onChange={onLocaleChange} />
+      <aside className="login-story" aria-label={shellMessage(locale, "auth.storyAria")}>
+        <span className="product-mark" aria-hidden="true">P</span>
+        <div className="login-story-copy">
+          <p className="eyebrow">Praxis Console</p>
+          <h1>{shellMessage(locale, "auth.storyTitle")}</h1>
+          <p>{shellMessage(locale, "auth.storyDescription")}</p>
+        </div>
       </aside>
       <section className="login-panel" aria-labelledby="login-title">
-        <form className="login-card" onSubmit={challenge ? verify : submit}>
+        <form className="login-card" onSubmit={challenge ? verify : enterprise ? discoverEnterpriseProviders : submit}>
           <div>
-            <p className="eyebrow">安全入口</p>
-            <h2 id="login-title">{challenge ? "完成身份验证" : "登录 Domainry"}</h2>
-            <p className="muted">{challenge ? `请输入 ${challenge.provider} 提供的验证码。` : "进入你被授权的职业模块和跨端工作环境。"}</p>
+            <p className="eyebrow">{shellMessage(locale, "auth.eyebrow")}</p>
+            <h2 id="login-title">{shellMessage(locale, challenge ? "auth.challengeTitle" : enterprise ? "auth.enterpriseTitle" : "auth.loginTitle")}</h2>
+            <p className="muted">{challenge ? shellMessage(locale, "auth.challengeDescription", { provider: challenge.provider }) : shellMessage(locale, enterprise ? "auth.enterpriseDescription" : "auth.loginDescription")}</p>
           </div>
           {error && <p className="error-banner" role="alert">{error}</p>}
           {challenge ? <label>
-            <span>身份验证码</span>
+            <span>{shellMessage(locale, "auth.codeLabel")}</span>
             <Input autoFocus inputMode="numeric" autoComplete="one-time-code" value={verificationCode} onChange={(event) => setVerificationCode(event.target.value.trim())} />
-            {challenge.masked_destination && <small className="muted">验证码已发送到 {challenge.masked_destination}</small>}
-          </label> : <>
+            {challenge.masked_destination && <small className="muted">{shellMessage(locale, "auth.codeSent", { destination: challenge.masked_destination })}</small>}
+          </label> : enterprise ? <div className="grid gap-2">
+            <label htmlFor="enterprise-domain">{shellMessage(locale, "auth.enterpriseDomain")}</label>
+            <Input id="enterprise-domain" autoFocus autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={253}
+              aria-describedby="enterprise-domain-help" value={domain} disabled={submitting || Boolean(providerSubmitting)}
+              onChange={(event) => { setDomain(event.target.value); setDiscovery(null); setNotice(null) }} />
+            <small id="enterprise-domain-help" className="muted">{shellMessage(locale, "auth.enterpriseDomainHelp")}</small>
+          </div> : <>
             <label>
-              <span>登录账号</span>
+              <span>{shellMessage(locale, "auth.loginLabel")}</span>
               <Input autoComplete="username" value={login} onChange={(event) => setLogin(event.target.value)} />
             </label>
             <label>
-              <span>密码</span>
+              <span>{shellMessage(locale, "auth.passwordLabel")}</span>
               <span className="password-field">
                 <Input
                   autoComplete="current-password"
@@ -226,21 +279,26 @@ function LoginPage({
                   onChange={(event) => setPassword(event.target.value)}
                 />
                 <Button type="button" variant="ghost" size="sm" onClick={() => setShowPassword((visible) => !visible)}>
-                  {showPassword ? "隐藏" : "显示"}
+                  {shellMessage(locale, showPassword ? "auth.hide" : "auth.show")}
                 </Button>
               </span>
             </label>
           </>}
-          <Button type="submit" disabled={submitting}>
-            {submitting ? "正在验证…" : challenge ? "验证并登录" : "登录"}
+          <Button type="submit" disabled={submitting || Boolean(providerSubmitting)}>
+            {shellMessage(locale, submitting ? "auth.submitting" : challenge ? "auth.verify" : enterprise ? "auth.enterpriseFind" : "auth.login")}
           </Button>
-          {challenge && <Button type="button" variant="outline" onClick={() => { setChallenge(null); setVerificationCode(""); setError("") }}>返回密码登录</Button>}
-          {!challenge && providers.length > 0 && <div className="provider-login">
-            <div><span>或使用企业身份登录</span></div>
-            {providers.map((provider) => <Button key={provider.key} type="button" variant="outline" disabled={Boolean(providerSubmitting)} onClick={() => void startProvider(provider)}>
-              {providerSubmitting === provider.key ? "正在跳转…" : provider.label || provider.key}
+          {challenge && <Button type="button" variant="outline" onClick={() => { setChallenge(null); setVerificationCode(""); setNotice(null) }}>{shellMessage(locale, "auth.back")}</Button>}
+          {!challenge && enterprise && discovery && (discovery.providers.length === 0
+            ? <p className="muted" role="status">{shellMessage(locale, "auth.enterpriseNoProviders")}</p>
+            : <div className="provider-login">
+            <div><span>{shellMessage(locale, "auth.providerDivider")}</span></div>
+            {discovery.providers.map((provider) => <Button key={provider.key} type="button" variant="outline" disabled={submitting || Boolean(providerSubmitting)} onClick={() => void startProvider(provider)}>
+              {providerSubmitting === provider.key ? shellMessage(locale, "auth.redirecting") : provider.label || provider.key}
             </Button>)}
-          </div>}
+          </div>)}
+          {!challenge && <Button type="button" variant="outline" disabled={submitting || Boolean(providerSubmitting)} onClick={switchLoginMethod}>
+            {shellMessage(locale, enterprise ? "auth.enterpriseUsePassword" : "auth.enterpriseTitle")}
+          </Button>}
         </form>
       </section>
     </main>
@@ -250,10 +308,14 @@ function LoginPage({
 function TenantSelectionPage({
   memberships,
   expiresAt,
+  locale,
+  onLocaleChange,
   onAuthenticated,
 }: {
   memberships: IdentityTenantMembership[]
   expiresAt: string
+  locale: SupportedLocale
+  onLocaleChange: (locale: SupportedLocale) => void
   onAuthenticated: (session: IdentitySession) => void
 }) {
   const [submitting, setSubmitting] = useState("")
@@ -264,43 +326,47 @@ function TenantSelectionPage({
     setError("")
     try {
       onAuthenticated(await authClient.selectTenant(membership.tenant_id))
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "无法进入所选企业")
+    } catch {
+      setError(shellMessage(locale, "tenant.selectFailed"))
       setSubmitting("")
     }
   }
 
   return (
     <main className="login-page">
-      <aside className="login-story" aria-label="企业选择说明">
-        <span className="product-mark" aria-hidden="true">D</span>
-        <p className="eyebrow">Domainry Enterprise</p>
-        <h1>选择本次工作的企业。</h1>
-        <p>Identity 已完成主体认证；选择只会消费服务端 HttpOnly 一次性凭据，不会把跨企业权限交给浏览器。</p>
+      <LanguageSelector locale={locale} onChange={onLocaleChange} />
+      <aside className="login-story" aria-label={shellMessage(locale, "tenant.storyAria")}>
+        <span className="product-mark" aria-hidden="true">P</span>
+        <div className="login-story-copy">
+          <p className="eyebrow">Praxis Console</p>
+          <h1>{shellMessage(locale, "tenant.storyTitle")}</h1>
+          <p>{shellMessage(locale, "tenant.storyDescription")}</p>
+        </div>
       </aside>
       <section className="login-panel" aria-labelledby="tenant-selection-title">
         <div className="login-card tenant-selection-card">
           <div>
-            <p className="eyebrow">企业上下文</p>
-            <h2 id="tenant-selection-title">选择企业</h2>
-            <p className="muted">进入后将获得该企业独立签发的 Session、角色与权限。</p>
+            <p className="eyebrow">{shellMessage(locale, "tenant.selectEyebrow")}</p>
+            <h2 id="tenant-selection-title">{shellMessage(locale, "tenant.selectTitle")}</h2>
+            <p className="muted">{shellMessage(locale, "tenant.selectDescription")}</p>
           </div>
           {error && <p className="error-banner" role="alert">{error}</p>}
           <div className="tenant-membership-list">
             {memberships.map((membership) => (
-              <button
+              <Button
+                unstyled
                 key={membership.tenant_id}
                 type="button"
                 disabled={Boolean(submitting)}
                 onClick={() => void selectTenant(membership)}
               >
                 <span><Building2 /></span>
-                <div><strong>{membership.label}</strong><small>{tenantRoleSummary(membership)} · {membership.tenant_id}</small></div>
+                <div><strong>{membership.label}</strong><small>{tenantRoleSummary(membership, locale)}</small></div>
                 <ChevronDown />
-              </button>
+              </Button>
             ))}
           </div>
-          <p className="muted tenant-selection-expiry">本次选择凭据将在 {new Date(expiresAt).toLocaleTimeString("zh-CN")} 过期。</p>
+          <p className="muted tenant-selection-expiry">{shellMessage(locale, "tenant.expires", { time: new Date(expiresAt).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }) })}</p>
         </div>
       </section>
     </main>
@@ -310,12 +376,14 @@ function TenantSelectionPage({
 function PasswordInput({
   id,
   label,
+  locale,
   autoComplete,
   value,
   onChange,
 }: {
   id: string
   label: string
+  locale: SupportedLocale
   autoComplete: "current-password" | "new-password"
   value: string
   onChange: (value: string) => void
@@ -336,11 +404,11 @@ function PasswordInput({
           type="button"
           variant="ghost"
           size="sm"
-          aria-label={`${visible ? "隐藏" : "显示"}${label}`}
+          aria-label={`${shellMessage(locale, visible ? "auth.hide" : "auth.show")} ${label}`}
           aria-pressed={visible}
           onClick={() => setVisible((current) => !current)}
         >
-          {visible ? "隐藏" : "显示"}
+          {shellMessage(locale, visible ? "auth.hide" : "auth.show")}
         </Button>
       </span>
     </div>
@@ -349,10 +417,14 @@ function PasswordInput({
 
 function PasswordChangePage({
   session,
+  locale,
+  onLocaleChange,
   onChanged,
   onLogout,
 }: {
   session: IdentitySession
+  locale: SupportedLocale
+  onLocaleChange: (locale: SupportedLocale) => void
   onChanged: (session: IdentitySession) => void
   onLogout: () => Promise<void>
 }) {
@@ -365,27 +437,27 @@ function PasswordChangePage({
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (!currentPassword || !newPassword) {
-      setError("请输入当前密码和新密码")
+      setError(shellMessage(locale, "password.errorRequired"))
       return
     }
     if (newPassword !== confirmation) {
-      setError("两次输入的新密码不一致")
+      setError(shellMessage(locale, "password.errorMismatch"))
       return
     }
     if (Array.from(newPassword).length < 8) {
-      setError("新密码至少需要 8 个字符")
+      setError(shellMessage(locale, "password.errorLength"))
       return
     }
     if (newPassword === currentPassword) {
-      setError("新密码不能与当前密码相同")
+      setError(shellMessage(locale, "password.errorSame"))
       return
     }
     setSubmitting(true)
     setError("")
     try {
       onChanged(await authClient.changePassword(session, currentPassword, newPassword))
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "密码更新失败，请检查密码要求后重试")
+    } catch {
+      setError(shellMessage(locale, "password.errorUpdate"))
     } finally {
       setSubmitting(false)
     }
@@ -393,37 +465,40 @@ function PasswordChangePage({
 
   return (
     <main className="login-page">
-      <aside className="login-story" aria-label="账号安全说明">
-        <span className="product-mark" aria-hidden="true">D</span>
-        <p className="eyebrow">Domainry Security</p>
-        <h1>先完成账号保护，再连接你的工作环境。</h1>
-        <p>密码门禁与产品 Shell 使用同一套身份状态；未完成更新时不会加载任何平台业务数据。</p>
+      <LanguageSelector locale={locale} onChange={onLocaleChange} />
+      <aside className="login-story" aria-label={shellMessage(locale, "password.storyAria")}>
+        <span className="product-mark" aria-hidden="true">P</span>
+        <div className="login-story-copy">
+          <p className="eyebrow">Praxis Security</p>
+          <h1>{shellMessage(locale, "password.storyTitle")}</h1>
+          <p>{shellMessage(locale, "password.storyDescription")}</p>
+        </div>
       </aside>
       <section className="login-panel" aria-labelledby="password-change-title">
         <form className="login-card" onSubmit={submit}>
           <div>
             <div className="security-heading">
-              <p className="eyebrow">账号安全</p>
-              <span className="security-status">必须完成</span>
+              <p className="eyebrow">{shellMessage(locale, "password.eyebrow")}</p>
+              <span className="security-status">{shellMessage(locale, "password.required")}</span>
             </div>
-            <h2 id="password-change-title">首次登录，请更新密码</h2>
-            <p className="muted">初始化密码只能建立第一次会话。更新成功后，业务工作台才会开放。</p>
+            <h2 id="password-change-title">{shellMessage(locale, "password.title")}</h2>
+            <p className="muted">{shellMessage(locale, "password.description")}</p>
           </div>
           <div className="account-context">
-            <span>当前账号</span>
+            <span>{shellMessage(locale, "password.account")}</span>
             <strong>{session.user.email || session.user.name || session.user.user_id}</strong>
           </div>
           {error && <p className="error-banner" role="alert">{error}</p>}
-          <PasswordInput id="current-password" label="当前初始化密码" autoComplete="current-password" value={currentPassword} onChange={setCurrentPassword} />
-          <PasswordInput id="new-password" label="新密码" autoComplete="new-password" value={newPassword} onChange={setNewPassword} />
-          <PasswordInput id="confirm-password" label="确认新密码" autoComplete="new-password" value={confirmation} onChange={setConfirmation} />
+          <PasswordInput id="current-password" label={shellMessage(locale, "password.current")} locale={locale} autoComplete="current-password" value={currentPassword} onChange={setCurrentPassword} />
+          <PasswordInput id="new-password" label={shellMessage(locale, "password.next")} locale={locale} autoComplete="new-password" value={newPassword} onChange={setNewPassword} />
+          <PasswordInput id="confirm-password" label={shellMessage(locale, "password.confirm")} locale={locale} autoComplete="new-password" value={confirmation} onChange={setConfirmation} />
           <div className="password-guidance">
-            <strong>密码要求</strong>
-            <span>至少 8 个字符，且不能与当前密码相同。部署环境可能执行更严格的规则，最终以后端校验为准。</span>
+            <strong>{shellMessage(locale, "password.requirementsTitle")}</strong>
+            <span>{shellMessage(locale, "password.requirementsDescription")}</span>
           </div>
           <div className="form-actions">
-            <Button type="submit" disabled={submitting}>{submitting ? "正在更新…" : "更新密码并继续"}</Button>
-            <Button type="button" variant="outline" onClick={() => void onLogout()}>退出登录</Button>
+            <Button type="submit" disabled={submitting}>{shellMessage(locale, submitting ? "password.updating" : "password.update")}</Button>
+            <Button type="button" variant="outline" onClick={() => void onLogout()}>{shellMessage(locale, "account.signOut")}</Button>
           </div>
         </form>
       </section>
@@ -431,61 +506,37 @@ function PasswordChangePage({
   )
 }
 
-function DeviceGate({
-  session,
-  onSessionChanged,
-  onLogout,
-}: {
-  session: IdentitySession
-  onSessionChanged: (session: IdentitySession) => void
-  onLogout: () => Promise<void>
-}) {
-  const [state, setState] = useState<{ kind: "loading" | "ready" | "error"; message?: string }>({ kind: "loading" })
-  const [attempt, setAttempt] = useState(0)
-
-  useEffect(() => {
-    let active = true
-    setState({ kind: "loading" })
-    void ensureWebDevice(session)
-      .then(() => { if (active) setState({ kind: "ready" }) })
-      .catch((cause) => { if (active) setState({ kind: "error", message: cause instanceof Error ? cause.message : "浏览器设备登记失败" }) })
-    return () => { active = false }
-  }, [session, attempt])
-
-  if (state.kind === "ready") return <ConfirmationProvider><EnterpriseShell session={session} onSessionChanged={onSessionChanged} onLogout={onLogout} /></ConfirmationProvider>
-  if (state.kind === "loading") return <main className="loading-screen" role="status">正在建立浏览器设备身份…</main>
-  return <main className="login-page"><section className="login-panel"><div className="login-card"><div><p className="eyebrow">设备身份</p><h2>无法连接当前浏览器</h2><p className="muted">{state.message}</p></div><div className="form-actions"><Button onClick={() => setAttempt((value) => value + 1)}>重新登记</Button><Button variant="outline" onClick={() => void onLogout()}>退出登录</Button></div></div></section></main>
-}
-
-function OAuthCallbackPage() {
-  const [result, setResult] = useState<IntegrationOAuthAuthorizationSession | null>(null)
-  const [error, setError] = useState("")
-  const payload = oauthCallbackPayload()
-
-  useEffect(() => {
-    if (!payload) { setError("OAuth 回调缺少 state，Integration 未执行凭据交换"); return }
-    let active = true
-    void completeOAuthCallback(payload)
-      .then((value) => { if (active) setResult(value) })
-      .catch((cause) => { if (active) setError(cause instanceof Error ? cause.message : "OAuth 授权回调失败") })
-    return () => { active = false }
-  }, [payload])
-
-  return <main className="login-page"><section className="login-panel"><div className="login-card"><div><p className="eyebrow">Integration OAuth</p><h2>{result ? result.status === "connected" ? "账号授权已完成" : "账号授权已处理" : error ? "账号授权未完成" : "正在完成账号授权…"}</h2><p className="muted">授权码仅转交给 Integration 完成一次性 PKCE 交换；Console 不保存 Provider Token。</p></div>{result && <div className="account-context"><span>授权状态</span><strong>{result.status}{result.failure_code ? ` · ${result.failure_code}` : ""}</strong></div>}{error && <p className="error-banner" role="alert">{error}</p>}<Button onClick={() => window.location.replace("/#integrations")}>{result ? "返回企业集成" : error ? "返回检查配置" : "请稍候"}</Button></div></section></main>
-}
-
 export default function App() {
   const [auth, setAuth] = useState<AuthState>({ kind: "loading" })
+  const [locale, setLocale] = useState<SupportedLocale>(() => {
+    const resolved = resolveShellLocale()
+    document.documentElement.lang = resolved
+    return resolved
+  })
   const [identityCallback] = useState(() => window.location.pathname === "/auth/callback")
-  const oauthCallback = window.location.pathname === "/integration/oauth/callback"
-  if (oauthCallback) oauthCallbackPayload()
-  const identityPayload = identityCallback ? identityCallbackPayload() : null
+  const initialAuthentication = useRef<Promise<IdentitySession> | null>(null)
+  const initialLocale = useRef(locale)
+
+  function changeLocale(nextLocale: SupportedLocale) {
+    saveShellLocale(nextLocale)
+    setLocale(nextLocale)
+  }
+
+  async function logout(session: IdentitySession) {
+    setAuth({ kind: "signing-out" })
+    try {
+      await authClient.logout(session)
+      setAuth({ kind: "anonymous" })
+    } catch {
+      setAuth({ kind: "anonymous", message: shellMessage(locale, "auth.errorLogout") })
+    }
+  }
 
   useEffect(() => {
     let active = true
-    const authentication = identityCallback
-      ? identityPayload ? completeIdentityCallback(identityPayload) : Promise.reject(new Error("企业登录回调缺少 state"))
-      : authClient.refresh()
+    const locale = initialLocale.current
+    initialAuthentication.current ??= identityCallback ? completeIdentityCallback(locale) : authClient.refresh()
+    const authentication = initialAuthentication.current
     void authentication
       .then((session) => { if (active) setAuth({ kind: "authenticated", session }) })
       .catch((error) => {
@@ -495,54 +546,64 @@ export default function App() {
           return
         }
         const message = identityCallback
-          ? error instanceof Error ? error.message : "企业登录回调失败"
-          : error instanceof IdentityError && error.status >= 500 ? error.message : undefined
+          ? productMessage(error, shellMessage(locale, "auth.errorCallback"))
+          : error instanceof IdentityError && (error.status === 401 || error.status === 403)
+            ? undefined
+            : shellMessage(locale, "session.restoreFailed")
         setAuth({ kind: "anonymous", message })
       })
+      .finally(() => { if (active) initialAuthentication.current = null })
     return () => { active = false }
-  }, [identityCallback, identityPayload])
+  }, [identityCallback])
 
-  if (auth.kind === "loading") {
-    return <main className="loading-screen" role="status">正在恢复会话…</main>
+  useEffect(() => {
+    if (auth.kind === "authenticated") void reportConsoleObservation(auth.session, "login_shell", "succeeded")
+  }, [auth])
+
+  if (auth.kind === "loading" || auth.kind === "signing-out") {
+    return <main className="loading-screen" role="status">{shellMessage(locale, auth.kind === "loading" ? "session.restoring" : "session.signingOut")}</main>
   }
   if (auth.kind === "anonymous") {
     return (
       <LoginPage
         initialMessage={auth.message}
+        locale={locale}
+        onLocaleChange={changeLocale}
         onAuthenticated={(session) => setAuth({ kind: "authenticated", session })}
         onTenantSelection={(selection) => setAuth({ kind: "tenant-selection", memberships: selection.memberships, expiresAt: selection.expiresAt })}
       />
     )
   }
   if (auth.kind === "tenant-selection") {
-    return <TenantSelectionPage memberships={auth.memberships} expiresAt={auth.expiresAt} onAuthenticated={(session) => setAuth({ kind: "authenticated", session })} />
+    return <TenantSelectionPage memberships={auth.memberships} expiresAt={auth.expiresAt} locale={locale} onLocaleChange={changeLocale} onAuthenticated={(session) => setAuth({ kind: "authenticated", session })} />
   }
   if (auth.session.must_change_password) {
     return (
       <PasswordChangePage
         session={auth.session}
+        locale={locale}
+        onLocaleChange={changeLocale}
         onChanged={(session) => setAuth({ kind: "authenticated", session })}
-        onLogout={async () => {
-          await authClient.logout(auth.session)
-          setAuth({ kind: "anonymous" })
-        }}
+        onLogout={() => logout(auth.session)}
       />
     )
   }
-  if (oauthCallback) {
-    return <OAuthCallbackPage />
+  return <EnterpriseShell session={auth.session} locale={locale} onLocaleChange={changeLocale} onSessionChanged={(session) => setAuth({ kind: "authenticated", session })} onLogout={() => logout(auth.session)} />
+}
+
+function tenantRoleSummary(membership: IdentityTenantMembership, locale: SupportedLocale) {
+  const roles = membership.role_keys?.map((role) => tenantRoleLabel(role, locale)).filter(Boolean) ?? []
+  return roles.length ? roles.join(locale === "en-US" ? ", " : "、") : membership.default_role ? tenantRoleLabel(membership.default_role, locale) : shellMessage(locale, "role.member")
+}
+
+function tenantRoleLabel(role: string, locale: SupportedLocale) {
+  const known: Record<string, Parameters<typeof shellMessage>[1]> = {
+    console_administrator: "role.administrator",
+    administrator: "role.administrator",
+    engineer: "role.engineer",
+    support: "role.support",
+    sales: "role.sales",
+    executive: "role.executive",
   }
-  return <DeviceGate session={auth.session} onSessionChanged={(session) => setAuth({ kind: "authenticated", session })} onLogout={async () => {
-    await authClient.logout(auth.session)
-    setAuth({ kind: "anonymous" })
-  }} />
-}
-
-function tenantRoleSummary(membership: IdentityTenantMembership) {
-  const roles = membership.role_keys?.map(tenantRoleLabel).filter(Boolean) ?? []
-  return roles.length ? roles.join("、") : membership.default_role ? tenantRoleLabel(membership.default_role) : "已授权成员"
-}
-
-function tenantRoleLabel(role: string) {
-  return ({ console_administrator: "企业管理员", administrator: "管理员", engineer: "工程师", support: "客服", sales: "销售", executive: "管理者" } as Record<string, string>)[role] ?? role
+  return known[role] ? shellMessage(locale, known[role]) : role
 }

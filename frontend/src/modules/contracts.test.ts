@@ -33,7 +33,7 @@ function validCatalog() {
       }],
       api_bindings: [{
         audience: "praxis-identity",
-        path_prefixes: ["/praxis/management/"],
+        path_prefixes: ["/api/identity-management/v1/"],
         methods: ["GET", "POST"],
         browser_session_path: "/api/identity/v1/auth",
       }],
@@ -68,6 +68,19 @@ describe("signed module catalog browser contract", () => {
     expect(parseModuleCatalog(value).modules[0]!.navigation[0]!.icon).toBe("bot")
   })
 
+  it("accepts a signed self-service route with no administrator capability", () => {
+    const value = validCatalog()
+    value.modules[0]!.routes[0]!.required_capabilities = []
+    value.modules[0]!.navigation[0]!.required_capabilities = []
+    expect(parseModuleCatalog(value).modules[0]!.routes[0]!.required_capabilities).toEqual([])
+  })
+
+  it.each(["fingerprint", "lock-keyhole", "laptop-key", "workflow", "boxes", "search"])("accepts the %s source navigation icon", (icon) => {
+    const value = validCatalog()
+    value.modules[0]!.navigation[0]!.icon = icon
+    expect(parseModuleCatalog(value).modules[0]!.navigation[0]!.icon).toBe(icon)
+  })
+
   it.each([
     ["unknown catalog field", (value: ReturnType<typeof validCatalog>) => Object.assign(value, { target_tenant_id: "tenant-b" })],
     ["unknown module field", (value: ReturnType<typeof validCatalog>) => Object.assign(value.modules[0]!, { token: "leak" })],
@@ -86,7 +99,7 @@ describe("signed module catalog browser contract", () => {
     ["broad API prefix", (value: ReturnType<typeof validCatalog>) => { value.modules[0]!.api_bindings[0]!.path_prefixes = ["/"] }],
     ["unsafe API method", (value: ReturnType<typeof validCatalog>) => { value.modules[0]!.api_bindings[0]!.methods = ["CONNECT"] }],
     ["missing browser session path", (value: ReturnType<typeof validCatalog>) => { value.modules[0]!.api_bindings[0]!.browser_session_path = "" }],
-    ["browser session overlaps API", (value: ReturnType<typeof validCatalog>) => { value.modules[0]!.api_bindings[0]!.browser_session_path = "/praxis/management/auth" }],
+    ["browser session overlaps API", (value: ReturnType<typeof validCatalog>) => { value.modules[0]!.api_bindings[0]!.browser_session_path = "/api/identity-management/v1/auth" }],
   ])("rejects %s", (_name, change) => {
     const value = validCatalog()
     change(value)

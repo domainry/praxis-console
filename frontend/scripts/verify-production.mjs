@@ -9,6 +9,9 @@ const html = await readFile(join(output, "index.html"), "utf8")
 if (!html.includes(`http-equiv="Content-Security-Policy" content="${expectedPolicy}"`)) {
   throw new Error("production Console is missing the exact Content Security Policy")
 }
+if (!html.includes('<meta name="referrer" content="no-referrer"')) {
+  throw new Error("production Console is missing the authentication referrer policy")
+}
 if (/unsafe-eval|script-src[^;]*(?:blob:|data:)|connect-src[^;]*https?:/i.test(html)) {
   throw new Error("production Console Content Security Policy permits an unsafe script or connection source")
 }

@@ -3,31 +3,39 @@ package httpapi
 import (
 	"net/http"
 
+	"github.com/domainry/domainry-foundation/httpresponse"
 	identityhttp "github.com/domainry/domainry-identity-sdk/httpmiddleware"
-	"github.com/domainry/domainry-runtime/pkg/runtimeengine"
-	"github.com/domainry/praxis-console/backend/internal/modulecatalog"
+	domaincatalog "github.com/domainry/praxis-console/internal/domain/modulecatalog"
+	"github.com/domainry/praxis-console/internal/httpapi/consolemonitoring"
+	modulecatalogapi "github.com/domainry/praxis-console/internal/httpapi/modulecatalog"
 )
 
-type handler struct {
-	engine     runtimeengine.Engine
-	idempotent runtimeengine.IdempotentRecordEngine
-	modules    modulecatalog.Catalog
+type projectStatusResponse struct {
+	ProjectKey  string `json:"project_key"`
+	ProjectName string `json:"project_name"`
+	Status      string `json:"status"`
 }
 
-func New(engine runtimeengine.Engine) http.Handler {
-	modules, err := modulecatalog.LoadFromEnvironment()
+func New(monitoring consolemonitoring.ObservationRecorder) http.Handler {
+	observations := consolemonitoring.NewObservationHandler(monitoring)
+	modules, err := domaincatalog.LoadFromEnvironment()
 	if err != nil {
 		panic(err)
 	}
-	application := &handler{engine: engine, modules: modules}
-	application.idempotent, _ = engine.(runtimeengine.IdempotentRecordEngine)
+	catalog := modulecatalogapi.NewHandler(modules)
 	router := http.NewServeMux()
-	router.HandleFunc("GET /api/project/status", application.status)
-	router.HandleFunc("GET /api/console/overview", application.overview)
-	router.HandleFunc("GET /api/console/modules", application.moduleCatalog)
-	router.HandleFunc("GET /api/console/{resource}", application.list)
-	router.HandleFunc("POST /api/console/{resource}", application.create)
-	router.HandleFunc("PATCH /api/console/{resource}/{recordID}", application.update)
-	router.HandleFunc("DELETE /api/console/{resource}/{recordID}", application.remove)
+	router.HandleFunc("GET /api/project/status", serveProjectStatus)
+	router.HandleFunc("GET /api/console/modules", catalog.ServeCatalog)
+	router.HandleFunc("POST /api/console/observations", observations.RecordObservation)
 	return identityhttp.RequireAuthenticated(router)
+}
+
+func serveProjectStatus(response http.ResponseWriter, _ *http.Request) {
+	response.Header().Set("Cache-Control", "no-store")
+	response.Header().Set("X-Content-Type-Options", "nosniff")
+	httpresponse.WriteJSON(response, http.StatusOK, projectStatusResponse{
+		ProjectKey:  "praxis_console",
+		ProjectName: "Praxis Console",
+		Status:      "ready",
+	})
 }

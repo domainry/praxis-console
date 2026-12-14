@@ -20,6 +20,15 @@ export function resolveLocale(value: string): SupportedLocale | undefined {
   return supportedLocales.find((locale) => locale.toLowerCase() === normalized)
 }
 
+export function saveShellLocale(locale: SupportedLocale): void {
+  document.documentElement.lang = locale
+  try {
+    window.localStorage.setItem(preferenceKey, locale)
+  } catch {
+    // Browser storage is optional; the active document still uses the selected locale.
+  }
+}
+
 function safeSavedLocale(): SupportedLocale | undefined {
   try {
     const value = window.localStorage.getItem(preferenceKey)

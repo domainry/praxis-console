@@ -1,41 +1,23 @@
 import { type FormEvent, type KeyboardEvent as ReactKeyboardEvent, useEffect, useMemo, useRef, useState } from "react"
-import { Bell, Building2, Check, ChevronDown, Command, Copy, Database, LogOut, Menu, Search, ShieldCheck, UserRound, X } from "lucide-react"
+import { Building2, Check, ChevronDown, KeyRound, LogOut, Menu, Search, ShieldCheck, UserRound, X } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { AccessibleDialog } from "@/components/AccessibleDialog"
 import { FailureNotice } from "@/components/SurfaceState"
-import { authClient, type IdentitySession, type IdentityTenantMembership, type TOTPResult } from "@/auth-client"
-import { accessibleNavigation, navigationItem, type NavigationItem } from "@/navigation"
+import { authClient, type IdentitySession, type IdentityTenantMembership } from "@/auth-client"
+import { accessibleNavigation, navigationItem, type NavigationGroup, type NavigationGroupKey, type NavigationItem } from "@/navigation"
 import { OverviewPage } from "@/pages/OverviewPage"
-import { OwnerCollectionPage, sourcePageExists } from "@/pages/OwnerCollectionPage"
-import { AccessDeniedPage, PlannedOwnerPage } from "@/pages/PlannedOwnerPage"
-import { ConsoleResourcePage, resourceDescriptors } from "@/pages/ConsoleResourcePage"
-import { IntegrationsPage } from "@/pages/IntegrationsPage"
-import { AutomationsPage } from "@/pages/AutomationsPage"
-import { DeliveryPage } from "@/pages/DeliveryPage"
-import { AnalyticsPage } from "@/pages/AnalyticsPage"
-import { LifecyclePage } from "@/pages/LifecyclePage"
-import { AuditPage } from "@/pages/AuditPage"
-import { searchEnterpriseAssets, type EnterpriseAssetSearchResult } from "@/project-client"
-import { resolveShellLocale } from "@/modules/locale"
+import { AccessDeniedPage } from "@/pages/PlannedOwnerPage"
+import { languageOptions, shellMessage } from "@/locales"
 import { mergeSourceNavigation } from "@/modules/navigation"
 import { SourceModuleCatalogState, SourceModulePage } from "@/modules/SourceModulePage"
 import { useSourceModules, type AuthorizedModuleRoute } from "@/modules/useSourceModules"
 import type { SupportedLocale } from "@/modules/contracts"
+import { reportConsoleObservation } from "@/monitoring"
 
 function currentRoute() {
   return window.location.hash.replace(/^#\/?/, "").split("?", 1)[0] || "overview"
-}
-
-function permissionKeys(session: IdentitySession) {
-  return (session.permissions ?? []).map((permission) => permission.split(";", 1)[0])
-}
-
-const resourceAliases: Record<string, string> = {
-  "rules-skills": "asset-bindings",
-  plugins: "asset-bindings",
-  "mcp-servers": "asset-bindings",
 }
 
 const navigationFocusableSelector = [
@@ -46,11 +28,15 @@ const navigationFocusableSelector = [
 
 export function EnterpriseShell({
   session,
+  locale,
   onSessionChanged,
+  onLocaleChange,
   onLogout,
 }: {
   session: IdentitySession
+  locale: SupportedLocale
   onSessionChanged: (session: IdentitySession) => void
+  onLocaleChange: (locale: SupportedLocale) => void
   onLogout: () => Promise<void>
 }) {
   const [route, setRoute] = useState(currentRoute)
@@ -58,36 +44,49 @@ export function EnterpriseShell({
   const [compactNavigation, setCompactNavigation] = useState(() => typeof window.matchMedia === "function" && window.matchMedia("(max-width: 899px)").matches)
   const [commandOpen, setCommandOpen] = useState(false)
   const [accountOpen, setAccountOpen] = useState(false)
-  const [securityOpen, setSecurityOpen] = useState(false)
+  const [passwordOpen, setPasswordOpen] = useState(false)
+  const [currentPassword, setCurrentPassword] = useState("")
+  const [newPassword, setNewPassword] = useState("")
+  const [confirmPassword, setConfirmPassword] = useState("")
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false)
+  const [showNewPassword, setShowNewPassword] = useState(false)
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false)
+  const [passwordSubmitting, setPasswordSubmitting] = useState(false)
+  const [passwordError, setPasswordError] = useState("")
   const [tenantOpen, setTenantOpen] = useState(false)
   const [tenantSwitching, setTenantSwitching] = useState("")
   const [tenantError, setTenantError] = useState<unknown>(null)
   const [query, setQuery] = useState("")
-  const [assetResults, setAssetResults] = useState<EnterpriseAssetSearchResult[]>([])
-  const [assetSearching, setAssetSearching] = useState(false)
-  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set(["企业概览"]))
+  const [expandedGroups, setExpandedGroups] = useState<Set<NavigationGroupKey>>(() => new Set(["overview"]))
+  const commandContainer = useRef<HTMLDivElement>(null)
+  const commandTrigger = useRef<HTMLButtonElement>(null)
+  const commandInput = useRef<HTMLInputElement>(null)
   const commandResults = useRef<HTMLDivElement>(null)
   const menuToggle = useRef<HTMLButtonElement>(null)
   const navigation = useRef<HTMLElement>(null)
   const accountTrigger = useRef<HTMLButtonElement>(null)
   const accountPopover = useRef<HTMLDivElement>(null)
-  const locale = useMemo(resolveShellLocale, [])
   const sourceModules = useSourceModules(session)
-  const baseGroups = useMemo(() => accessibleNavigation(session.default_role, session.permissions), [session.default_role, session.permissions])
+  const baseGroups = useMemo(() => accessibleNavigation(session.default_role, session.permissions, locale), [locale, session.default_role, session.permissions])
   const groups = useMemo(
     () => mergeSourceNavigation(baseGroups, sourceModules.modules, locale, sourceModules.capabilities),
     [baseGroups, locale, sourceModules.capabilities, sourceModules.modules],
   )
   const items = useMemo(() => groups.flatMap((group) => group.items), [groups])
-  const current = items.find((item) => item.key === route) ?? navigationItem(route) ?? navigationItem("overview")!
-  const displayName = session.user.name || session.user.email || "当前用户"
-  const roles = roleSummary(session)
+  const current = items.find((item) => item.key === route) ?? navigationItem(route, locale) ?? navigationItem("overview", locale)!
+  const accountSecurityAvailable = sourceModules.routes.has("/identity/account-security")
+  const displayName = session.user.name || session.user.email || shellMessage(locale, "role.member")
+  const roles = roleSummary(session, locale)
   const tenantMemberships = session.tenant_memberships ?? []
   const currentTenant = tenantMemberships.find((membership) => membership.tenant_id === session.tenant_id)
-  const tenantLabel = currentTenant?.label || session.tenant_id
-  const mobileItems = ["overview", "notifications"]
+  const tenantLabel = currentTenant?.label || shellMessage(locale, "organization.defaultName")
+  const mobileItems = ["overview"]
     .map((key) => items.find((item) => item.key === key))
     .filter((item): item is NavigationItem => Boolean(item))
+
+  useEffect(() => {
+    if (!sourceModules.routes.has(`/${route}`)) void reportConsoleObservation(session, "page_availability", "succeeded")
+  }, [route, session, sourceModules.routes])
 
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return
@@ -140,7 +139,7 @@ export function EnterpriseShell({
   useEffect(() => {
     const activeGroup = groups.find((group) => group.items.some((item) => item.key === route))
     if (!activeGroup) return
-    setExpandedGroups((currentGroups) => currentGroups.has(activeGroup.label) ? currentGroups : new Set([...currentGroups, activeGroup.label]))
+    setExpandedGroups((currentGroups) => currentGroups.has(activeGroup.key) ? currentGroups : new Set([...currentGroups, activeGroup.key]))
   }, [groups, route])
 
   useEffect(() => {
@@ -159,16 +158,52 @@ export function EnterpriseShell({
         event.preventDefault()
         setCommandOpen(true)
       }
-      if (event.key === "Escape") setCommandOpen(false)
     }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
   }, [])
 
   useEffect(() => {
+    if (!commandOpen) {
+      setQuery("")
+      return
+    }
+    const frame = window.requestAnimationFrame(() => commandInput.current?.focus())
+    function closeSearch(restoreFocus: boolean) {
+      setCommandOpen(false)
+      if (restoreFocus) window.requestAnimationFrame(() => commandTrigger.current?.focus())
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.preventDefault()
+        closeSearch(true)
+      }
+    }
+    function onPointerDown(event: PointerEvent) {
+      if (!(event.target instanceof Node)) return
+      if (commandContainer.current?.contains(event.target)) return
+      closeSearch(false)
+    }
+    function onFocusIn(event: FocusEvent) {
+      if (!(event.target instanceof Node)) return
+      if (commandContainer.current?.contains(event.target)) return
+      closeSearch(false)
+    }
+    document.addEventListener("keydown", onKeyDown)
+    document.addEventListener("pointerdown", onPointerDown)
+    document.addEventListener("focusin", onFocusIn)
+    return () => {
+      window.cancelAnimationFrame(frame)
+      document.removeEventListener("keydown", onKeyDown)
+      document.removeEventListener("pointerdown", onPointerDown)
+      document.removeEventListener("focusin", onFocusIn)
+    }
+  }, [commandOpen])
+
+  useEffect(() => {
     if (!accountOpen) return
-    const frame = window.requestAnimationFrame(() => accountPopover.current?.querySelector<HTMLElement>("[role='menuitem']")?.focus())
-    const menuItems = () => Array.from(accountPopover.current?.querySelectorAll<HTMLElement>("[role='menuitem']:not([disabled])") ?? [])
+    const frame = window.requestAnimationFrame(() => accountPopover.current?.querySelector<HTMLElement>("[role='menuitem'], [role='menuitemradio']")?.focus())
+    const menuItems = () => Array.from(accountPopover.current?.querySelectorAll<HTMLElement>("[role='menuitem']:not([disabled]), [role='menuitemradio']:not([disabled])") ?? [])
     function closeAccountMenu(restoreFocus: boolean) {
       setAccountOpen(false)
       if (restoreFocus) window.requestAnimationFrame(() => accountTrigger.current?.focus())
@@ -211,32 +246,53 @@ export function EnterpriseShell({
     }
   }, [accountOpen])
 
-  useEffect(() => {
-    if (!commandOpen) { setQuery(""); setAssetResults([]); setAssetSearching(false) }
-  }, [commandOpen])
+  function openPasswordDialog() {
+    setAccountOpen(false)
+    setCurrentPassword("")
+    setNewPassword("")
+    setConfirmPassword("")
+    setShowCurrentPassword(false)
+    setShowNewPassword(false)
+    setShowConfirmPassword(false)
+    setPasswordError("")
+    setPasswordOpen(true)
+  }
 
-  useEffect(() => {
-    const normalized = query.trim()
-    if (!commandOpen || normalized.length < 2) { setAssetResults([]); setAssetSearching(false); return }
-    let active = true
-    setAssetSearching(true)
-    const timer = window.setTimeout(() => {
-      void searchEnterpriseAssets(normalized, items.map((item) => item.key))
-        .then((results) => { if (active) setAssetResults(results) })
-        .finally(() => { if (active) setAssetSearching(false) })
-    }, 220)
-    return () => { active = false; window.clearTimeout(timer) }
-  }, [commandOpen, items, query])
+  async function submitPasswordChange(event: FormEvent) {
+    event.preventDefault()
+    if (!currentPassword || !newPassword) {
+      setPasswordError(shellMessage(locale, "password.errorRequired"))
+      return
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordError(shellMessage(locale, "password.errorMismatch"))
+      return
+    }
+    if (Array.from(newPassword).length < 8) {
+      setPasswordError(shellMessage(locale, "password.errorLength"))
+      return
+    }
+    if (newPassword === currentPassword) {
+      setPasswordError(shellMessage(locale, "password.errorSame"))
+      return
+    }
+    setPasswordSubmitting(true)
+    setPasswordError("")
+    try {
+      const updated = await authClient.changePassword(session, currentPassword, newPassword)
+      onSessionChanged(updated)
+      setPasswordOpen(false)
+    } catch {
+      setPasswordError(shellMessage(locale, "password.errorUpdate"))
+    } finally {
+      setPasswordSubmitting(false)
+    }
+  }
 
   function navigate(key: string) {
     window.location.hash = key
     setCommandOpen(false)
     setNavigationOpen(false)
-  }
-
-  function closeSecurity() {
-    setSecurityOpen(false)
-    window.requestAnimationFrame(() => accountTrigger.current?.focus())
   }
 
   async function switchTenant(membership: IdentityTenantMembership) {
@@ -253,13 +309,17 @@ export function EnterpriseShell({
     }
   }
 
-  function toggleGroup(label: string) {
+  function toggleGroup(key: NavigationGroupKey) {
     setExpandedGroups((currentGroups) => {
       const next = new Set(currentGroups)
-      if (next.has(label)) next.delete(label)
-      else next.add(label)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
       return next
     })
+  }
+
+  function changeLocale(nextLocale: SupportedLocale) {
+    onLocaleChange(nextLocale)
   }
 
   function focusCommandResult(direction: 1 | -1, current?: HTMLButtonElement) {
@@ -289,7 +349,11 @@ export function EnterpriseShell({
     }
   }
 
-  const commandItems = items.filter((item) => !query.trim() || `${item.label} ${item.sourceOwner}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
+  const groupForItem = (item: NavigationItem) => groups.find((group) => group.items.some((candidate) => candidate.key === item.key))
+  const commandItems = items.filter((item) => {
+    const searchable = `${item.label} ${groupForItem(item)?.label ?? ""}`.toLocaleLowerCase(locale)
+    return !query.trim() || searchable.includes(query.trim().toLocaleLowerCase(locale))
+  })
 
   return (
     <div className="enterprise-shell">
@@ -297,119 +361,189 @@ export function EnterpriseShell({
         ref={navigation}
         id="primary-navigation"
         className={navigationOpen ? "enterprise-sidebar is-open" : "enterprise-sidebar"}
-        aria-label="企业控制台导航"
+        aria-label={shellMessage(locale, "navigation.aria")}
         aria-hidden={compactNavigation && !navigationOpen ? true : undefined}
         aria-modal={compactNavigation && navigationOpen ? true : undefined}
         inert={compactNavigation && !navigationOpen ? true : undefined}
         role={compactNavigation && navigationOpen ? "dialog" : undefined}
       >
-        <div className="sidebar-brand"><span className="brand-mark">D</span><div><strong>Domainry</strong><small>Enterprise Console</small></div><Button className="sidebar-close" variant="ghost" size="icon" aria-label="关闭导航" onClick={() => setNavigationOpen(false)}><X /></Button></div>
+        <div className="sidebar-brand"><span className="brand-mark">P</span><div><strong>{shellMessage(locale, "product.name")}</strong><small>{shellMessage(locale, "product.subtitle")}</small></div><Button className="sidebar-close hidden max-[899px]:inline-flex" variant="ghost" size="icon" aria-label={shellMessage(locale, "navigation.close")} onClick={() => setNavigationOpen(false)}><X /></Button></div>
         {tenantMemberships.length > 1
-          ? <button type="button" className="enterprise-switcher" aria-label={`切换企业，当前 ${tenantLabel}`} onClick={() => { setTenantError(null); setTenantOpen(true) }}><span><Building2 /></span><div><strong>{tenantLabel}</strong><small>{roles} · {session.tenant_id}</small></div><ChevronDown /></button>
-          : <div className="enterprise-switcher" aria-label="当前企业与全部有效角色"><span><Building2 /></span><div><strong>{tenantLabel}</strong><small>{roles} · {session.tenant_id}</small></div></div>}
+          ? <Button unstyled type="button" className="enterprise-switcher" aria-label={shellMessage(locale, "organization.switchAria", { organization: tenantLabel })} onClick={() => { setTenantError(null); setTenantOpen(true) }}><span><Building2 /></span><div><strong>{tenantLabel}</strong><small>{roles}</small></div><ChevronDown /></Button>
+          : <div className="enterprise-switcher" aria-label={shellMessage(locale, "organization.currentAria")}><span><Building2 /></span><div><strong>{tenantLabel}</strong><small>{roles}</small></div></div>}
         <nav className="sidebar-scroll">
-          {groups.map((group) => { const expanded = expandedGroups.has(group.label); return <section className="navigation-group" key={group.label}><button type="button" className="navigation-group-trigger" aria-expanded={expanded} onClick={() => toggleGroup(group.label)}><span>{group.label}</span><ChevronDown /></button>{expanded && <div className="navigation-group-links">{group.items.map((item) => {
+          {groups.map((group) => { const expanded = expandedGroups.has(group.key); return <section className="navigation-group" key={group.key}><Button unstyled type="button" className="navigation-group-trigger" aria-expanded={expanded} onClick={() => toggleGroup(group.key)}><span>{group.label}</span><ChevronDown /></Button>{expanded && <div className="navigation-group-links">{group.items.map((item) => {
             const Icon = item.icon
-            return <a key={item.key} href={`#${item.key}`} aria-current={route === item.key ? "page" : undefined}><Icon /><span>{item.label}</span>{item.status === "planned" && <small>规划</small>}</a>
+            return <a key={item.key} href={`#${item.key}`} aria-current={route === item.key ? "page" : undefined}><Icon /><span>{item.label}</span>{item.status === "planned" && <small>{shellMessage(locale, "navigation.planned")}</small>}</a>
           })}</div>}</section> })}
         </nav>
-        <div className="sidebar-footer"><span className="connection-dot" /><div><strong>Console 在线</strong><small>单进程 · :31800</small></div></div>
       </aside>
 
-      {navigationOpen && <button type="button" className="navigation-scrim" aria-label="关闭导航" onClick={() => setNavigationOpen(false)} />}
+      {navigationOpen && <Button unstyled type="button" className="navigation-scrim" aria-label={shellMessage(locale, "navigation.close")} onClick={() => setNavigationOpen(false)} />}
 
       <div className="enterprise-main">
         <header className="enterprise-topbar">
-          <Button ref={menuToggle} className="menu-toggle" variant="ghost" size="icon" aria-label="打开导航" aria-controls="primary-navigation" aria-expanded={navigationOpen} onClick={() => setNavigationOpen(true)}><Menu /></Button>
+          <Button ref={menuToggle} className="menu-toggle hidden max-[899px]:inline-flex" variant="ghost" size="icon" aria-label={shellMessage(locale, "navigation.open")} aria-controls="primary-navigation" aria-expanded={navigationOpen} onClick={() => setNavigationOpen(true)}><Menu /></Button>
           <div className="breadcrumb"><span>{tenantLabel}</span><strong>{current.label}</strong></div>
-          <button className="command-trigger" type="button" onClick={() => setCommandOpen(true)}><Search /><span>搜索页面与能力</span><kbd>⌘ K</kbd></button>
           <div className="topbar-actions">
-            <Button variant="ghost" size="icon" aria-label="打开通知中心" onClick={() => navigate("notifications")}><Bell /></Button>
+            <div ref={commandContainer} className={commandOpen ? "topbar-search is-open" : "topbar-search"}>
+              {!commandOpen ? (
+                <Button
+                  unstyled
+                  ref={commandTrigger}
+                  className="command-trigger"
+                  type="button"
+                  aria-label={shellMessage(locale, "search.trigger")}
+                  title={shellMessage(locale, "search.trigger")}
+                  aria-expanded={false}
+                  onClick={() => setCommandOpen(true)}
+                >
+                  <Search aria-hidden="true" />
+                </Button>
+              ) : (
+                <div className="topbar-search-expanded" role="dialog" aria-label={shellMessage(locale, "search.dialog")}>
+                  <label className="topbar-search-field">
+                    <Search aria-hidden="true" />
+                    <Input
+                      unstyled
+                      ref={commandInput}
+                      aria-label={shellMessage(locale, "search.trigger")}
+                      aria-controls="command-search-results"
+                      aria-describedby="command-search-status"
+                      value={query}
+                      onChange={(event) => setQuery(event.target.value)}
+                      onKeyDown={onCommandInputKeyDown}
+                      placeholder={shellMessage(locale, "search.trigger")}
+                    />
+                    <kbd>ESC</kbd>
+                  </label>
+                  <p id="command-search-status" className="sr-only" role="status" aria-live="polite">{query.trim() ? shellMessage(locale, "search.statusResults", { count: commandItems.length }) : shellMessage(locale, "search.statusPrompt")}</p>
+                  <div ref={commandResults} id="command-search-results" className="command-results command-results-popover">
+                    {commandItems.length > 0 && <h3>{shellMessage(locale, "search.resultsTitle")}</h3>}
+                    {commandItems.map((item) => { const Icon = item.icon; return <Button unstyled key={item.key} type="button" onKeyDown={onCommandResultKeyDown} onClick={() => navigate(item.key)}><span><Icon /></span><div><strong>{item.label}</strong><small>{groupForItem(item)?.label}</small></div>{item.status === "planned" && <em>{shellMessage(locale, "navigation.planned")}</em>}</Button> })}
+                    {!commandItems.length && <p>{shellMessage(locale, "search.empty")}</p>}
+                  </div>
+                </div>
+              )}
+            </div>
             <div className="account-menu">
-              <button ref={accountTrigger} className="account-trigger" type="button" aria-label="用户菜单" aria-haspopup="menu" aria-controls="account-popover" aria-expanded={accountOpen} onClick={() => setAccountOpen((open) => !open)}><span>{displayName.slice(0, 1).toUpperCase()}</span><div><strong>{displayName}</strong><small>{roles}</small></div><ChevronDown /></button>
-              {accountOpen && <div ref={accountPopover} id="account-popover" className="account-popover" role="menu" aria-label="用户操作"><div role="presentation"><UserRound /><span><strong>{displayName}</strong><small>{session.user.email ?? session.user.user_id}</small></span></div><button type="button" role="menuitem" onClick={() => { setAccountOpen(false); setSecurityOpen(true) }}><ShieldCheck />账号安全</button><button type="button" role="menuitem" className="is-danger" onClick={() => void onLogout()}><LogOut />退出登录</button></div>}
+              <Button unstyled ref={accountTrigger} className="account-trigger" type="button" aria-label={shellMessage(locale, "account.trigger")} aria-haspopup="menu" aria-controls="account-popover" aria-expanded={accountOpen} onClick={() => setAccountOpen((open) => !open)}><span>{displayName.slice(0, 1).toUpperCase()}</span><div><strong>{displayName}</strong><small>{roles}</small></div><ChevronDown /></Button>
+              {accountOpen && <div ref={accountPopover} id="account-popover" className="account-popover" role="menu" aria-label={shellMessage(locale, "account.menu")}>
+                <div className="account-profile" role="presentation"><UserRound /><span><strong>{displayName}</strong><small>{session.user.email ?? roles}</small></span></div>
+                {accountSecurityAvailable && <Button unstyled type="button" role="menuitem" onClick={() => { setAccountOpen(false); navigate("identity/account-security") }}><ShieldCheck />{shellMessage(locale, "account.security")}</Button>}
+                <Button unstyled type="button" role="menuitem" onClick={openPasswordDialog}><KeyRound />{shellMessage(locale, "account.changePassword")}</Button>
+                <div className="account-language" role="presentation">
+                  <span>{shellMessage(locale, "account.language")}</span>
+                  <div>{languageOptions.map((option) => <Button unstyled type="button" key={option.locale} lang={option.locale} role="menuitemradio" aria-checked={option.locale === locale} onClick={() => changeLocale(option.locale)}>{option.label}{option.locale === locale && <Check />}</Button>)}</div>
+                </div>
+                <Button unstyled type="button" role="menuitem" className="is-danger" disabled={Boolean(tenantSwitching)} onClick={() => void onLogout()}><LogOut />{shellMessage(locale, "account.signOut")}</Button>
+              </div>}
             </div>
           </div>
         </header>
-        <main className={`enterprise-content${sourceModules.routes.has(`/${route}`) ? " enterprise-content-native" : ""}`}>{renderPage(
+        <main className={`enterprise-content${sourceModules.routes.has(`/${route}`) ? " enterprise-content-native" : ""}`}>{tenantSwitching
+          ? <div className="source-module-state" role="status">{shellMessage(locale, "tenant.switching")}</div>
+          : renderPage(
           route,
           session,
           navigate,
           items.some((item) => item.key === route),
           sourceModules.routes.get(`/${route}`),
           sourceModules.status,
+          sourceModules.retry,
           locale,
+          groups,
+          displayName,
+          tenantLabel,
         )}</main>
       </div>
 
-      <nav className="mobile-taskbar" aria-label="移动端快捷导航">
+      <nav className="mobile-taskbar" aria-label={shellMessage(locale, "navigation.mobile")}>
         {mobileItems.map((item) => { const Icon = item.icon; return <a key={item.key} href={`#${item.key}`} aria-current={route === item.key ? "page" : undefined}><Icon /><span>{item.label}</span></a> })}
-        <button type="button" aria-label="打开全部导航" aria-controls="primary-navigation" aria-expanded={navigationOpen} onClick={() => setNavigationOpen(true)}><Menu /><span>全部</span></button>
+        <Button unstyled type="button" aria-label={shellMessage(locale, "navigation.open")} aria-controls="primary-navigation" aria-expanded={navigationOpen} onClick={() => setNavigationOpen(true)}><Menu /><span>{shellMessage(locale, "navigation.all")}</span></Button>
       </nav>
 
-      {commandOpen && <AccessibleDialog ariaLabel="命令搜索" backdropClassName="command-backdrop" className="command-dialog" onClose={() => setCommandOpen(false)}><label><Command /><input aria-label="搜索页面、能力和企业资产" aria-controls="command-search-results" aria-describedby="command-search-status" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={onCommandInputKeyDown} placeholder="搜索页面、能力和企业资产" /><kbd>ESC</kbd></label><p id="command-search-status" className="sr-only" role="status" aria-live="polite">{assetSearching ? "正在查询企业资产" : query.trim() ? `找到 ${commandItems.length + assetResults.length} 个结果` : "输入关键词搜索"}</p><div ref={commandResults} id="command-search-results" className="command-results">{commandItems.length > 0 && <h3>页面与能力</h3>}{commandItems.map((item) => { const Icon = item.icon; return <button key={item.key} type="button" onKeyDown={onCommandResultKeyDown} onClick={() => navigate(item.key)}><span><Icon /></span><div><strong>{item.label}</strong><small>{item.sourceOwner}</small></div>{item.status === "planned" && <em>规划</em>}</button> })}{query.trim().length >= 2 && <h3>企业资产{assetSearching ? " · 正在查询 Source Owner" : ""}</h3>}{assetResults.map((item) => <button key={`${item.source_owner}.${item.kind}.${item.id}`} type="button" onKeyDown={onCommandResultKeyDown} onClick={() => { window.location.hash = `${item.route}?asset=${encodeURIComponent(item.id)}`; setCommandOpen(false) }}><span><Database /></span><div><strong>{item.label}</strong><small>{item.kind} · {item.source_owner}{item.description ? ` · ${item.description}` : ""}</small></div>{item.status && <em>{item.status}</em>}</button>)}{!assetSearching && !commandItems.length && !assetResults.length && <p>{query.trim().length < 2 ? "输入至少两个字符搜索企业资产" : "当前授权范围内没有匹配结果"}</p>}</div></AccessibleDialog>}
-      {tenantOpen && <AccessibleDialog ariaLabel="切换企业" className="editor-dialog tenant-switch-dialog" onClose={() => setTenantOpen(false)}><header><div><p className="page-eyebrow">Enterprise Context</p><h2>切换企业</h2></div><Button variant="ghost" size="icon" aria-label="关闭对话框" onClick={() => setTenantOpen(false)}><X /></Button></header><p className="muted">切换会原子撤销当前逻辑 Session，并为目标企业签发新的 Session、角色与权限。</p>{tenantError != null && <FailureNotice cause={tenantError} />}<div className="tenant-membership-list">{tenantMemberships.map((membership) => { const active = membership.tenant_id === session.tenant_id; return <button key={membership.tenant_id} type="button" disabled={active || Boolean(tenantSwitching)} aria-current={active ? "true" : undefined} onClick={() => void switchTenant(membership)}><span><Building2 /></span><div><strong>{membership.label}</strong><small>{tenantMembershipRoles(membership)} · {membership.tenant_id}</small></div>{active ? <Check /> : tenantSwitching === membership.tenant_id ? <span className="loading-dot" /> : <ChevronDown />}</button> })}</div></AccessibleDialog>}
-      {securityOpen && <AccountSecurityDialog session={session} onClose={closeSecurity} />}
+      {passwordOpen && (
+        <AccessibleDialog
+          ariaLabel={shellMessage(locale, "password.dialogTitle")}
+          className="editor-dialog password-change-dialog"
+          onClose={() => setPasswordOpen(false)}
+        >
+          <header>
+            <div>
+              <p className="page-eyebrow">{shellMessage(locale, "password.eyebrow")}</p>
+              <h2>{shellMessage(locale, "password.dialogTitle")}</h2>
+            </div>
+            <Button variant="ghost" size="icon" aria-label={shellMessage(locale, "password.dialogClose")} onClick={() => setPasswordOpen(false)}>
+              <X />
+            </Button>
+          </header>
+          <form onSubmit={submitPasswordChange} className="password-dialog-form">
+            <p className="muted">{shellMessage(locale, "password.dialogDescription")}</p>
+            {passwordError && <p className="error-banner" role="alert">{passwordError}</p>}
+            <div className="form-field">
+              <label htmlFor="shell-current-password">{shellMessage(locale, "password.dialogCurrent")}</label>
+              <span className="password-field">
+                <Input
+                  id="shell-current-password"
+                  autoComplete="current-password"
+                  type={showCurrentPassword ? "text" : "password"}
+                  value={currentPassword}
+                  onChange={(event) => setCurrentPassword(event.target.value)}
+                />
+                <Button type="button" variant="ghost" size="sm" onClick={() => setShowCurrentPassword((visible) => !visible)}>
+                  {shellMessage(locale, showCurrentPassword ? "auth.hide" : "auth.show")}
+                </Button>
+              </span>
+            </div>
+            <div className="form-field">
+              <label htmlFor="shell-new-password">{shellMessage(locale, "password.next")}</label>
+              <span className="password-field">
+                <Input
+                  id="shell-new-password"
+                  autoComplete="new-password"
+                  type={showNewPassword ? "text" : "password"}
+                  value={newPassword}
+                  onChange={(event) => setNewPassword(event.target.value)}
+                />
+                <Button type="button" variant="ghost" size="sm" onClick={() => setShowNewPassword((visible) => !visible)}>
+                  {shellMessage(locale, showNewPassword ? "auth.hide" : "auth.show")}
+                </Button>
+              </span>
+            </div>
+            <div className="form-field">
+              <label htmlFor="shell-confirm-password">{shellMessage(locale, "password.confirm")}</label>
+              <span className="password-field">
+                <Input
+                  id="shell-confirm-password"
+                  autoComplete="new-password"
+                  type={showConfirmPassword ? "text" : "password"}
+                  value={confirmPassword}
+                  onChange={(event) => setConfirmPassword(event.target.value)}
+                />
+                <Button type="button" variant="ghost" size="sm" onClick={() => setShowConfirmPassword((visible) => !visible)}>
+                  {shellMessage(locale, showConfirmPassword ? "auth.hide" : "auth.show")}
+                </Button>
+              </span>
+            </div>
+            <div className="password-guidance">
+              <strong>{shellMessage(locale, "password.requirementsTitle")}</strong>
+              <span>{shellMessage(locale, "password.requirementsDescription")}</span>
+            </div>
+            <footer>
+              <Button type="button" variant="outline" onClick={() => setPasswordOpen(false)}>
+                {shellMessage(locale, "password.dialogCancel")}
+              </Button>
+              <Button type="submit" disabled={passwordSubmitting}>
+                {shellMessage(locale, passwordSubmitting ? "password.updating" : "password.dialogSubmit")}
+              </Button>
+            </footer>
+          </form>
+        </AccessibleDialog>
+      )}
+      {tenantOpen && <AccessibleDialog ariaLabel={shellMessage(locale, "tenant.title")} className="editor-dialog tenant-switch-dialog" onClose={() => setTenantOpen(false)}><header><div><p className="page-eyebrow">{shellMessage(locale, "tenant.eyebrow")}</p><h2>{shellMessage(locale, "tenant.title")}</h2></div><Button variant="ghost" size="icon" aria-label={shellMessage(locale, "tenant.close")} onClick={() => setTenantOpen(false)}><X /></Button></header><p className="muted">{shellMessage(locale, "tenant.description")}</p>{tenantError != null && <FailureNotice cause={tenantError} locale={locale} fallback={shellMessage(locale, "tenant.switchFailed")} />}<div className="tenant-membership-list">{tenantMemberships.map((membership) => { const active = membership.tenant_id === session.tenant_id; return <Button unstyled key={membership.tenant_id} type="button" disabled={active || Boolean(tenantSwitching)} aria-current={active ? "true" : undefined} onClick={() => void switchTenant(membership)}><span><Building2 /></span><div><strong>{membership.label}</strong><small>{tenantMembershipRoles(membership, locale)}</small></div>{active ? <Check /> : tenantSwitching === membership.tenant_id ? <span className="loading-dot" /> : <ChevronDown />}</Button> })}</div></AccessibleDialog>}
     </div>
   )
-}
-
-function AccountSecurityDialog({ session, onClose }: { session: IdentitySession; onClose: () => void }) {
-  const [status, setStatus] = useState<TOTPResult | null>(null)
-  const [enrollment, setEnrollment] = useState<TOTPResult | null>(null)
-  const [currentPassword, setCurrentPassword] = useState("")
-  const [code, setCode] = useState("")
-  const [error, setError] = useState<unknown>(null)
-  const [notice, setNotice] = useState("")
-  const [submitting, setSubmitting] = useState(false)
-
-  useEffect(() => {
-    void authClient.totp(session, { operation: "status" })
-      .then(setStatus)
-      .catch((cause) => setError(cause))
-  }, [session])
-
-  async function enroll(event: FormEvent) {
-    event.preventDefault()
-    setSubmitting(true); setError(null); setNotice("")
-    try {
-      setEnrollment(await authClient.totp(session, { operation: "enroll", current_password: currentPassword }))
-      setCurrentPassword("")
-    } catch (cause) {
-      setError(cause)
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
-  async function confirm(event: FormEvent) {
-    event.preventDefault()
-    if (!enrollment?.state) return
-    setSubmitting(true); setError(null)
-    try {
-      const result = await authClient.totp(session, { operation: "confirm", state: enrollment.state, code })
-      setStatus(result); setEnrollment(null); setCode(""); setNotice("验证码应用已绑定")
-    } catch (cause) {
-      setError(cause)
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
-  async function disable(event: FormEvent) {
-    event.preventDefault()
-    setSubmitting(true); setError(null); setNotice("")
-    try {
-      const result = await authClient.totp(session, { operation: "disable", current_password: currentPassword, code })
-      setStatus(result); setCurrentPassword(""); setCode(""); setNotice("验证码应用已解绑")
-    } catch (cause) {
-      setError(cause)
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
-  return <AccessibleDialog ariaLabel="账号安全" className="editor-dialog security-dialog" onClose={onClose}><header><div><p className="page-eyebrow">Identity Security</p><h2>账号安全</h2></div><Button variant="ghost" size="icon" aria-label="关闭对话框" onClick={onClose}><X /></Button></header><div className="security-status"><span className={`status-label status-${status?.enabled ? "active" : "disabled"}`}>{status ? status.enabled ? "验证码应用已绑定" : "验证码应用未绑定" : "正在读取状态"}</span><p>Identity 使用 RFC 6238 六位动态码。设置密钥只在本次绑定流程显示，Console 不保存副本。</p></div>{notice && <div className="notice success" role="status"><Check />{notice}</div>}{error != null && <FailureNotice cause={error} />}{status && !status.enabled && !enrollment && <form onSubmit={enroll}><div className="editor-fields"><label className="form-field"><span>当前密码</span><Input type="password" autoComplete="current-password" required value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></label></div><footer><Button variant="outline" type="button" onClick={onClose}>取消</Button><Button type="submit" disabled={submitting}>{submitting ? "正在验证…" : "开始绑定"}</Button></footer></form>}{enrollment && <form onSubmit={confirm}><div className="editor-fields"><div className="totp-secret"><span>设置密钥</span><code>{enrollment.setup_key}</code><Button variant="outline" size="sm" type="button" onClick={() => void navigator.clipboard.writeText(enrollment.setup_key ?? "")}><Copy />复制</Button><small>在苹果“密码”或兼容验证码应用中添加此密钥，然后输入当前动态码完成确认。绑定将在 {enrollment.expires_at ? new Date(enrollment.expires_at).toLocaleTimeString("zh-CN") : "5 分钟内"}过期。</small></div><label className="form-field"><span>六位动态码</span><Input inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))} /></label></div><footer><Button variant="outline" type="button" onClick={() => setEnrollment(null)}>重新开始</Button><Button type="submit" disabled={submitting || code.length !== 6}>{submitting ? "正在确认…" : "确认绑定"}</Button></footer></form>}{status?.enabled && <form onSubmit={disable}><div className="editor-fields"><label className="form-field"><span>当前密码</span><Input type="password" autoComplete="current-password" required value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></label><label className="form-field"><span>六位动态码</span><Input inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))} /></label></div><footer><Button variant="outline" type="button" onClick={onClose}>取消</Button><Button variant="destructive" type="submit" disabled={submitting || code.length !== 6}>{submitting ? "正在解绑…" : "解绑验证码应用"}</Button></footer></form>}</AccessibleDialog>
 }
 
 function renderPage(
@@ -419,50 +553,41 @@ function renderPage(
   accessible: boolean,
   sourceModule: AuthorizedModuleRoute | undefined,
   moduleCatalogStatus: "loading" | "ready" | "failed",
+  retryModuleCatalog: () => void,
   locale: SupportedLocale,
+  groups: NavigationGroup[],
+  displayName: string,
+  tenantLabel: string,
 ) {
-  if (route === "overview") return <OverviewPage onNavigate={navigate} />
+  if (route === "overview") return <OverviewPage groups={groups} onNavigate={navigate} locale={locale} displayName={displayName} organization={tenantLabel} catalogStatus={moduleCatalogStatus} retryCatalog={retryModuleCatalog} />
   if (sourceModule) return <SourceModulePage module={sourceModule.module} route={sourceModule.route} session={session} locale={locale} />
-  if (!accessible && route.includes("/") && moduleCatalogStatus !== "ready") {
-    return <SourceModuleCatalogState locale={locale} failed={moduleCatalogStatus === "failed"} />
+  if (!accessible && moduleCatalogStatus !== "ready") {
+    return <SourceModuleCatalogState locale={locale} failed={moduleCatalogStatus === "failed"} retry={retryModuleCatalog} />
   }
-  if (!accessible) return <AccessDeniedPage />
-  if (route === "integrations") return <IntegrationsPage session={session} />
-  if (route === "automations") return <AutomationsPage session={session} />
-  if (route === "deployment") return <DeliveryPage />
-  if (route === "analytics") return <AnalyticsPage />
-  if (route === "lifecycle") return <LifecyclePage session={session} />
-  if (route === "audit") return <AuditPage session={session} />
-  const resourceKey = resourceAliases[route] ?? route
-  if (resourceKey in resourceDescriptors) return <ConsoleResourcePage resourceKey={resourceKey} canWrite={canWriteResource(session, resourceKey)} canAdminister={canAdministerResource(session, resourceKey)} />
-  if (sourcePageExists(route)) return <OwnerCollectionPage pageKey={route} permissions={session.permissions ?? []} />
-  const item = navigationItem(route) ?? navigationItem("overview")!
-  return <PlannedOwnerPage item={item} />
+  if (!accessible) return <AccessDeniedPage locale={locale} />
+  return <AccessDeniedPage locale={locale} />
 }
 
-function canWriteResource(session: IdentitySession, resourceKey: string) {
-  const objectKey = ({ devices: "device_registration", "role-modules": "role_module_release", "client-policies": "client_policy", "enterprise-settings": "enterprise_setting", "asset-bindings": "asset_binding" } as Record<string, string>)[resourceKey]
-  return permissionKeys(session).some((permission) => permission === `${objectKey}.create` || permission === `${objectKey}.update` || permission === `${objectKey}.delete`)
+function roleLabel(role: string, locale: SupportedLocale) {
+  const known: Record<string, Parameters<typeof shellMessage>[1]> = {
+    administrator: "role.administrator",
+    console_administrator: "role.administrator",
+    engineer: "role.engineer",
+    support: "role.support",
+    sales: "role.sales",
+    executive: "role.executive",
+  }
+  return known[role] ? shellMessage(locale, known[role]) : role
 }
 
-function canAdministerResource(session: IdentitySession, resourceKey: string) {
-  const objectKey = ({ devices: "device_registration", "role-modules": "role_module_release", "client-policies": "client_policy", "enterprise-settings": "enterprise_setting", "asset-bindings": "asset_binding" } as Record<string, string>)[resourceKey]
-  const isConsoleAdministrator = (session.roles ?? []).some((role) => role.key === "console_administrator")
-  return isConsoleAdministrator && permissionKeys(session).includes(`${objectKey}.update`)
-}
-
-function roleLabel(role: string) {
-  return ({ console_administrator: "企业管理员", engineer: "工程师", support: "客服", sales: "销售", executive: "管理者" } as Record<string, string>)[role] ?? role
-}
-
-function roleSummary(session: IdentitySession) {
+function roleSummary(session: IdentitySession, locale: SupportedLocale) {
   const labels = (session.roles ?? [])
-    .map((role) => role.label?.trim() || roleLabel(role.key))
+    .map((role) => role.label?.trim() || roleLabel(role.key, locale))
     .filter((label, index, values) => label && values.indexOf(label) === index)
-  return labels.length ? labels.join("、") : roleLabel(session.default_role)
+  return labels.length ? labels.join(locale === "en-US" ? ", " : "、") : roleLabel(session.default_role, locale)
 }
 
-function tenantMembershipRoles(membership: IdentityTenantMembership) {
-  const labels = (membership.role_keys ?? []).map(roleLabel)
-  return labels.length ? labels.join("、") : membership.default_role ? roleLabel(membership.default_role) : "已授权成员"
+function tenantMembershipRoles(membership: IdentityTenantMembership, locale: SupportedLocale) {
+  const labels = (membership.role_keys ?? []).map((role) => roleLabel(role, locale))
+  return labels.length ? labels.join(locale === "en-US" ? ", " : "、") : membership.default_role ? roleLabel(membership.default_role, locale) : shellMessage(locale, "role.member")
 }

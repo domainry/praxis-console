@@ -1,4 +1,5 @@
 import type { IdentitySession } from "../auth-client"
+import { reportConsoleObservation } from "../monitoring"
 import {
   parseModuleCatalog,
   type ConsoleModuleAPIBinding,
@@ -37,8 +38,11 @@ const allowedModuleHeaders = new Set([
   "x-operation-reason",
 ])
 const targetSessions = new Map<string, TargetSession>()
-const pendingTargetSessions = new Map<string, Promise<TargetSession>>()
+type TargetSessionScope = Pick<TargetSession, "browserSessionPath" | "tenantID">
+const pendingTargetSessions = new Map<string, TargetSessionScope & { request: Promise<TargetSession> }>()
+const retiredShellSessions = new WeakSet<IdentitySession>()
 let targetSessionGeneration = 0
+let targetSessionCleanup: Promise<void> | undefined
 
 type TargetSession = {
   accessToken: string
@@ -76,31 +80,64 @@ export async function sourceModuleRequest(
   session: IdentitySession,
   module: ConsoleSourceModule,
   input: SourceModuleBrokerRequest,
+  lifetime?: AbortSignal,
 ): Promise<Response> {
   const binding = module.api_bindings.find((candidate) => candidate.audience === input.audience)
   const prepared = prepareModuleRequest(binding, input)
-  const targetSession = await targetAccessSession(session, binding!)
-  let response = await sendModuleRequest(prepared, targetSession.accessToken)
+  if (lifetime) {
+    prepared.signal = prepared.signal ? AbortSignal.any([prepared.signal, lifetime]) : lifetime
+  }
+  const generation = targetSessionGeneration
+  const assertActive = () => {
+    prepared.signal?.throwIfAborted()
+    if (retiredShellSessions.has(session)) throw new Error("console.module_session_cancelled")
+    assertTargetSessionGeneration(generation)
+  }
+  assertActive()
+  if (targetSessionCleanup) await targetSessionCleanup
+  assertActive()
+
+  const target = await targetAccessSession(session, binding!, generation)
+  assertActive()
+  const response = await sendModuleRequest(prepared, target.accessToken)
+  assertActive()
   if (response.status !== 401) return response
 
-  const renewed = await renewTargetSession(session, binding!)
-  response = await sendModuleRequest(prepared, renewed.accessToken)
-  return response
+  const renewed = await renewTargetSession(session, binding!, generation)
+  assertActive()
+  const retried = await sendModuleRequest(prepared, renewed.accessToken)
+  assertActive()
+  return retried
 }
 
-export async function clearSourceModuleSessions(): Promise<void> {
-  const paths = [...new Set([...targetSessions.values()].map((session) => session.browserSessionPath))]
+export function clearSourceModuleSessions(shellSession?: IdentitySession | null): Promise<void> {
+  if (shellSession) retiredShellSessions.add(shellSession)
+  targetSessionGeneration += 1
+  if (targetSessionCleanup) return targetSessionCleanup
+  const sessionsByPath = new Map<string, TargetSessionScope>()
+  targetSessions.forEach((session) => sessionsByPath.set(session.browserSessionPath, session))
+  const pending = [...pendingTargetSessions.values()]
+  pending.forEach((session) => sessionsByPath.set(session.browserSessionPath, session))
   targetSessions.clear()
   pendingTargetSessions.clear()
-  targetSessionGeneration += 1
-  await Promise.allSettled(paths.map(logoutTargetSession))
+  targetSessionCleanup = Promise.allSettled(pending.map(({ request }) => request))
+    .then(async () => {
+      // The target refresh cookie is path-scoped. Let outstanding exchanges finish setting it first.
+      await Promise.allSettled([...sessionsByPath.values()].map(logoutTargetSession))
+    })
+    .finally(() => { targetSessionCleanup = undefined })
+  return targetSessionCleanup
 }
 
-function logoutTargetSession(path: string): Promise<Response> {
-  return nativeFetch(`${API_ORIGIN}${path}/logout`, {
+export function resumeSourceModuleSession(shellSession: IdentitySession): void {
+  retiredShellSessions.delete(shellSession)
+}
+
+function logoutTargetSession(session: TargetSessionScope): Promise<Response> {
+  return nativeFetch(`${API_ORIGIN}${session.browserSessionPath}/logout`, {
     method: "POST",
     headers: targetJSONHeaders(),
-    body: "{}",
+    body: nativeJSONStringify({ tenant_id: session.tenantID }),
     cache: "no-store",
     credentials: "include",
     redirect: "error",
@@ -159,45 +196,56 @@ async function sendModuleRequest(prepared: ReturnType<typeof prepareModuleReques
   })
 }
 
-async function targetAccessSession(session: IdentitySession, binding: ConsoleModuleAPIBinding): Promise<TargetSession> {
+async function targetAccessSession(session: IdentitySession, binding: ConsoleModuleAPIBinding, generation: number): Promise<TargetSession> {
   const key = targetSessionKey(session, binding)
   const current = targetSessions.get(key)
   if (current && current.expiresAt > nativeDateNow() + 30_000) return current
-  return serializeTargetSession(key, async () => {
-    const generation = targetSessionGeneration
+  return serializeTargetSession(key, session, binding, async () => {
     const latest = targetSessions.get(key)
     if (latest && latest.expiresAt > nativeDateNow() + 30_000) return latest
     if (latest) {
       try {
-        return await refreshTargetSession(key, session, binding, generation)
+        return await observeTargetIdentity(session, () => refreshTargetSession(key, session, binding, generation))
       } catch {
+        assertTargetSessionGeneration(generation)
         targetSessions.delete(key)
       }
     }
-    return authorizeTargetSession(key, session, binding, generation)
+    return observeTargetIdentity(session, () => authorizeTargetSession(key, session, binding, generation))
   })
 }
 
-async function renewTargetSession(session: IdentitySession, binding: ConsoleModuleAPIBinding): Promise<TargetSession> {
+async function renewTargetSession(session: IdentitySession, binding: ConsoleModuleAPIBinding, generation: number): Promise<TargetSession> {
   const key = targetSessionKey(session, binding)
-  return serializeTargetSession(key, async () => {
-    const generation = targetSessionGeneration
+  return serializeTargetSession(key, session, binding, async () => {
     try {
-      return await refreshTargetSession(key, session, binding, generation)
+      return await observeTargetIdentity(session, () => refreshTargetSession(key, session, binding, generation))
     } catch {
+      assertTargetSessionGeneration(generation)
       targetSessions.delete(key)
-      return authorizeTargetSession(key, session, binding, generation)
+      return observeTargetIdentity(session, () => authorizeTargetSession(key, session, binding, generation))
     }
   })
 }
 
-function serializeTargetSession(key: string, operation: () => Promise<TargetSession>): Promise<TargetSession> {
+async function observeTargetIdentity(session: IdentitySession, operation: () => Promise<TargetSession>): Promise<TargetSession> {
+  try {
+    const target = await operation()
+    void reportConsoleObservation(session, "identity_dependency", "succeeded")
+    return target
+  } catch (cause) {
+    void reportConsoleObservation(session, "identity_dependency", "failed")
+    throw cause
+  }
+}
+
+function serializeTargetSession(key: string, session: IdentitySession, binding: ConsoleModuleAPIBinding, operation: () => Promise<TargetSession>): Promise<TargetSession> {
   const pending = pendingTargetSessions.get(key)
-  if (pending) return pending
-  const current = operation()
+  if (pending) return pending.request
+  const current = { browserSessionPath: binding.browser_session_path, tenantID: session.tenant_id, request: operation() }
   pendingTargetSessions.set(key, current)
-  void current.then(clear, clear)
-  return current
+  void current.request.then(clear, clear)
+  return current.request
 
   function clear() {
     if (pendingTargetSessions.get(key) === current) pendingTargetSessions.delete(key)
@@ -209,6 +257,7 @@ async function authorizeTargetSession(key: string, session: IdentitySession, bin
   const verifier = randomBase64URL(32)
   const state = randomBase64URL(32)
   const challenge = base64URL(new Uint8Array(await nativeDigest("SHA-256", new NativeTextEncoder().encode(verifier))))
+  assertTargetSessionGeneration(generation)
   const callbackURL = `${SHELL_ORIGIN}${binding.browser_session_path}/callback`
   const authorizationURL = `${API_ORIGIN}/api/auth/authorize?client_id=${nativeEncodeURIComponent(binding.audience)}` +
     `&redirect_uri=${nativeEncodeURIComponent(callbackURL)}&state=${nativeEncodeURIComponent(state)}` +
@@ -221,17 +270,18 @@ async function authorizeTargetSession(key: string, session: IdentitySession, bin
     referrerPolicy: "no-referrer",
   })
   const code = authorizationCode(authorization, callbackURL, state)
+  assertTargetSessionGeneration(generation)
   const exchange = await nativeFetch(`${API_ORIGIN}${binding.browser_session_path}/code/exchange`, {
     method: "POST",
     headers: targetJSONHeaders(),
-    body: nativeJSONStringify({ code, return_url: callbackURL, code_verifier: verifier }),
+    body: nativeJSONStringify({ tenant_id: session.tenant_id, code, return_url: callbackURL, code_verifier: verifier }),
     cache: "no-store",
     credentials: "include",
     redirect: "error",
     referrerPolicy: "no-referrer",
   })
   const target = await parseTargetSession(exchange, session.tenant_id, binding)
-  await rejectStaleTargetSession(generation, binding.browser_session_path)
+  assertTargetSessionGeneration(generation)
   targetSessions.set(key, target)
   return target
 }
@@ -240,26 +290,20 @@ async function refreshTargetSession(key: string, session: IdentitySession, bindi
   const response = await nativeFetch(`${API_ORIGIN}${binding.browser_session_path}/refresh`, {
     method: "POST",
     headers: targetJSONHeaders(),
-    body: "{}",
+    body: nativeJSONStringify({ tenant_id: session.tenant_id }),
     cache: "no-store",
     credentials: "include",
     redirect: "error",
     referrerPolicy: "no-referrer",
   })
   const target = await parseTargetSession(response, session.tenant_id, binding)
-  await rejectStaleTargetSession(generation, binding.browser_session_path)
+  assertTargetSessionGeneration(generation)
   targetSessions.set(key, target)
   return target
 }
 
-async function rejectStaleTargetSession(generation: number, browserSessionPath: string): Promise<void> {
-  if (generation === targetSessionGeneration) return
-  try {
-    await logoutTargetSession(browserSessionPath)
-  } catch {
-    // The session is already inaccessible to the shell; the target refresh cookie remains path-scoped.
-  }
-  throw new Error("console.module_session_cancelled")
+function assertTargetSessionGeneration(generation: number): void {
+  if (generation !== targetSessionGeneration) throw new Error("console.module_session_cancelled")
 }
 
 function authorizationCode(response: Response, callbackURL: string, expectedState: string): string {

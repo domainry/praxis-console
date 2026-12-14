@@ -1,17 +1,14 @@
-import { Activity, Bot, Cpu, KeyRound, LockKeyhole, Network, ReceiptText, Server, ShieldCheck, Users, type LucideIcon } from "lucide-react"
+import { Activity, Bot, Boxes, Cpu, Fingerprint, KeyRound, Laptop, LockKeyhole, Network, ReceiptText, Search, Server, ShieldCheck, Users, Workflow, type LucideIcon } from "lucide-react"
 
-import type { NavigationGroup, NavigationItem } from "../navigation"
+import { shellMessage } from "@/locales"
+import type { NavigationGroup, NavigationGroupKey, NavigationItem } from "../navigation"
 import type { ConsoleSourceModule, SupportedLocale } from "./contracts"
 
-const groupLabels: Record<string, string> = {
-  identity: "组织与权限",
-  resources: "资源与消费",
-  development: "研发环境",
-  security: "安全与治理",
-  overview: "企业概览",
-}
+const groupOrder: NavigationGroupKey[] = ["overview", "identity", "resources", "development", "security"]
 
 const icons: Record<string, LucideIcon> = {
+  boxes: Boxes,
+  search: Search,
   "key-round": KeyRound,
   cpu: Cpu,
   "receipt-text": ReceiptText,
@@ -22,6 +19,9 @@ const icons: Record<string, LucideIcon> = {
   users: Users,
   bot: Bot,
   "lock-keyhole": LockKeyhole,
+  fingerprint: Fingerprint,
+  "laptop-key": Laptop,
+  workflow: Workflow,
 }
 
 export function mergeSourceNavigation(
@@ -34,13 +34,21 @@ export function mergeSourceNavigation(
   for (const module of modules) {
     for (const item of module.navigation) {
       if (!item.required_capabilities.every((capability) => capabilities.has(capability))) continue
-      const group = groups.find((candidate) => candidate.label === groupLabels[item.group])
+      const groupKey = item.group as NavigationGroupKey
+      const label = shellMessage(locale, `group.${groupKey}`)
+      let group = groups.find((candidate) => candidate.key === groupKey)
       const Icon = icons[item.icon]
-      if (!group || !Icon) continue
+      if (!label || !Icon) continue
+      if (!group) {
+        group = { key: groupKey, label, items: [] }
+        groups.push(group)
+      }
       const routeKey = item.route.slice(1)
       const navigation: NavigationItem = { key: routeKey, label: item.labels[locale], icon: Icon, sourceOwner: module.owner_service }
       if (!group.items.some((candidate) => candidate.key === routeKey)) group.items.push(navigation)
     }
   }
-  return groups.filter((group) => group.items.length > 0)
+  return groups
+    .filter((group) => group.items.length > 0)
+    .sort((left, right) => groupOrder.indexOf(left.key) - groupOrder.indexOf(right.key))
 }

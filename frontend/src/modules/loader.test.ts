@@ -18,7 +18,7 @@ function sourceModule(): ConsoleSourceModule {
       labels: { "en-US": "Workload keys", "zh-CN": "工作负载密钥", "ja-JP": "ワークロードキー" },
       required_capabilities: ["praxis_service_workload_key.read"],
     }],
-    api_bindings: [{ audience: "praxis-identity", path_prefixes: ["/praxis/management/"], methods: ["GET", "POST"], browser_session_path: "/api/identity/v1/auth" }],
+    api_bindings: [{ audience: "praxis-identity", path_prefixes: ["/api/identity-management/v1/"], methods: ["GET", "POST"], browser_session_path: "/api/identity/v1/auth" }],
     locales: ["en-US", "zh-CN", "ja-JP"],
     minimum_console_version: "0.1.0",
   }

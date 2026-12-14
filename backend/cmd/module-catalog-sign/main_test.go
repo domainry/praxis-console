@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/domainry/praxis-console/backend/internal/modulecatalog"
+	"github.com/domainry/praxis-console/internal/domain/modulecatalog"
 )
 
 func TestRunWritesLoadableAtomicDeploymentFiles(t *testing.T) {

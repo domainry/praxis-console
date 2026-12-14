@@ -6,16 +6,18 @@ import type { ConsoleSourceModule } from "./contracts"
 import { mergeSourceNavigation } from "./navigation"
 
 const base: NavigationGroup[] = [{
+  key: "identity",
   label: "组织与权限",
   items: [{ key: "members", label: "用户管理", icon: Users, sourceOwner: "praxis-identity" }],
 }]
 
 const usageBase: NavigationGroup[] = [{
+  key: "resources",
   label: "资源与消费",
   items: [{ key: "models", label: "模型管理", icon: Cpu, sourceOwner: "praxis-llm-gateway" }],
 }]
 
-const developmentBase: NavigationGroup[] = [{ label: "研发环境", items: [] }]
+const developmentBase: NavigationGroup[] = [{ key: "development", label: "研发环境", items: [] }]
 
 const module = {
   owner_service: "praxis-identity",
@@ -75,5 +77,18 @@ describe("Source Owner navigation", () => {
       label: "资源",
       sourceOwner: "praxis-control",
     })
+  })
+
+  it("creates the signed Source Owner group when the Console base has only Overview", () => {
+    const selfService = {
+      ...module,
+      navigation: [{
+        group: "security", key: "account-security", route: "/identity/account-security", icon: "shield-check",
+        labels: { "en-US": "Account security", "zh-CN": "账号安全", "ja-JP": "アカウントセキュリティ" },
+        required_capabilities: [],
+      }],
+    } as ConsoleSourceModule
+    const result = mergeSourceNavigation([{ key: "overview", label: "企业概览", items: [] }], [selfService], "zh-CN", new Set())
+    expect(result).toEqual([expect.objectContaining({ label: "安全与治理", items: [expect.objectContaining({ key: "identity/account-security", label: "账号安全" })] })])
   })
 })

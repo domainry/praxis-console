@@ -11,7 +11,7 @@ describe("Console production browser policy", () => {
     expect(html).not.toMatch(/unsafe-eval|script-src[^;]*(?:blob:|data:)|connect-src[^;]*https?:/i)
   })
 
-  it("keeps Domainry Knowledge behind the signed Source Owner catalog", async () => {
+  it("keeps every business capability behind the signed Source Owner catalog", async () => {
     const packageJSON = JSON.parse(await readFile(resolve(process.cwd(), "package.json"), "utf8")) as {
       dependencies?: Record<string, string>
     }
@@ -19,11 +19,11 @@ describe("Console production browser policy", () => {
     const shellSources = await Promise.all([
       "src/EnterpriseShell.tsx",
       "src/navigation.tsx",
-      "src/project-client.ts",
+      "src/App.tsx",
     ].map((path) => readFile(resolve(process.cwd(), path), "utf8")))
 
     expect(packageJSON.dependencies).not.toHaveProperty("@domainry/knowledge-ui")
     expect(packageLock).not.toContain("node_modules/@domainry/knowledge-ui")
-    expect(shellSources.join("\n")).not.toMatch(/KnowledgePage|projectKnowledgeTransport|sourceOwner:\s*["']domainry-knowledge["']/)
+    expect(shellSources.join("\n")).not.toMatch(/projectClient|IntegrationOAuth|OwnerCollectionPage|ConsoleResourcePage|AuditPage|AutomationsPage|DeliveryPage|IntegrationsPage|LifecyclePage/)
   })
 })

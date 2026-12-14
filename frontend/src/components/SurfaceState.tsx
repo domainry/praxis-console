@@ -2,6 +2,8 @@ import { AlertCircle, CheckCircle2, CircleSlash2, Inbox, LoaderCircle, ShieldX }
 import type { ReactNode } from "react"
 
 import { Button } from "@/components/ui/button"
+import { shellMessage } from "@/locales"
+import type { SupportedLocale } from "@/modules/contracts"
 
 export type SurfaceStateTone = "loading" | "empty" | "error" | "conflict" | "denied" | "success"
 
@@ -58,18 +60,20 @@ export function SurfaceState({
 
 export function FailureNotice({
   cause,
-  fallback = "请求失败",
+  locale,
+  fallback,
   action,
   actionLabel,
   compact = false,
 }: {
   cause: unknown
+  locale: SupportedLocale
   fallback?: string
   action?: () => void
   actionLabel?: string
   compact?: boolean
 }) {
-  const failure = describeSurfaceFailure(cause, fallback)
+  const failure = describeSurfaceFailure(cause, locale, fallback ?? shellMessage(locale, "error.requestFailed"))
   const Icon = icons[failure.tone]
   return (
     <div
@@ -87,10 +91,9 @@ export function FailureNotice({
   )
 }
 
-export function describeSurfaceFailure(cause: unknown, fallback: string): SurfaceFailure {
+export function describeSurfaceFailure(cause: unknown, locale: SupportedLocale, fallback: string): SurfaceFailure {
   const status = cause && typeof cause === "object" && "status" in cause && typeof cause.status === "number" ? cause.status : 0
-  const description = cause instanceof Error ? cause.message : typeof cause === "string" && cause.trim() ? cause : fallback
-  if (status === 409) return { tone: "conflict", title: "数据发生冲突", description }
-  if (status === 401 || status === 403) return { tone: "denied", title: "当前操作被拒绝", description }
-  return { tone: "error", title: fallback, description }
+  if (status === 409) return { tone: "conflict", title: shellMessage(locale, "error.conflictTitle"), description: fallback }
+  if (status === 401 || status === 403) return { tone: "denied", title: shellMessage(locale, "error.deniedTitle"), description: fallback }
+  return { tone: "error", title: shellMessage(locale, "error.requestFailed"), description: fallback }
 }

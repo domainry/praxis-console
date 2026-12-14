@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/domainry/praxis-console/backend/internal/modulecatalog"
+	"github.com/domainry/praxis-console/internal/domain/modulecatalog"
 )
 
 type repeatedFlag []string

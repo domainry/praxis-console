@@ -5,11 +5,12 @@ import (
 	"github.com/domainry/domainry-foundation/modulehttp"
 	"github.com/domainry/domainry-runtime/pkg/runtimeext"
 	"github.com/domainry/domainry-runtime/pkg/runtimehost"
-	"github.com/domainry/praxis-console/backend/internal/codeevents"
+	monitoringhttp "github.com/domainry/praxis-console/internal/httpapi/consolemonitoring"
+	monitoringbinding "github.com/domainry/praxis-console/internal/runtimebindings/consolemonitoring"
 )
 
-func Options(version string) runtimehost.Options {
-	notifications := &codeevents.Bridge{}
+func Options(version string) (runtimehost.Options, error) {
+	monitoring := monitoringbinding.NewRecorder()
 	options := runtimehost.Options{
 		Identity: runtimehost.BuildIdentity{
 			RuntimeVersion:            version,
@@ -18,15 +19,17 @@ func Options(version string) runtimehost.Options {
 		},
 		ModelFile:         "backend/model.json",
 		ProjectExtensions: Extensions,
-		ProjectHTTP:       HTTP(),
+		ProjectHTTP:       HTTP(monitoring),
 		ProjectHTTPAdapters: func() []modulehttp.Adapter {
-			codeEvents, err := codeevents.NewAdapter(notifications)
+			consoleMonitoring, err := monitoringhttp.NewAdapter(monitoring)
 			if err != nil {
 				panic(err)
 			}
-			return []modulehttp.Adapter{codeEvents}
+			return []modulehttp.Adapter{consoleMonitoring}
 		},
 	}
-	installOwnerModules(&options, notifications)
-	return options
+	if err := installOwnerModules(&options); err != nil {
+		return runtimehost.Options{}, err
+	}
+	return options, nil
 }

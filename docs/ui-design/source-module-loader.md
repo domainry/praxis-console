@@ -97,3 +97,46 @@ Shell Sidebar / Topbar
 - Console Meta CSP 和 Production Build Gate 拒绝 Blob/Data Script、跨源 Connect、Inline/Non-module Script、Source Map 与私钥标记；同源 Web Push Service Worker 保留。
 - 自动验证当前为 Console Frontend 36 项通过、Backend Catalog/HTTP/Signer 聚焦测试通过，Identity Frontend Build 与 Descriptor/Composition 聚焦测试通过。
 - 尚缺：统一 Edge 的真实响应头/不可变制品/回滚验收、真实 Chromium 中“正确制品执行、篡改制品在执行前被 SRI 阻止”的证据，以及 Shell 边界状态截图。因此 `UI-004/038/040/041` 不能据此标记完成。
+
+### 桌面与窄屏低保真线框（`< 900px`）
+
+```text
+Desktop (>= 1100px):
+┌──────────────┬───────────────────────────────────────────┐
+│ Shell Nav    │ Topbar · Tenant · Locale                  │
+│  > Group     ├───────────────────────────────────────────┤
+│    Module A  │ [Loading / Ready Owner Surface / Failure] │
+│    Module B  │   Failure: Stable Error + [Retry]         │
+└──────────────┴───────────────────────────────────────────┘
+
+Narrow (< 900px):
+┌───────────────────────────┐
+│ [≡] Module A         [👤] │
+├───────────────────────────┤
+│ [Full-width Owner Surface │
+│  or Stable Error + Retry] │
+└───────────────────────────┘
+```
+
+### 11 态交互矩阵补充对齐
+
+| 状态 | 行为与边界 |
+| --- | --- |
+| 加载 | Catalog/Module 加载保持原工作面 `role="status"`，旧 Tenant 菜单立即可清除 |
+| 空态 | 空 Catalog 或无授权模块时展示稳定业务空态，不扫描内部服务端口 |
+| 字段错误 | Descriptor/Manifest 字段非法或未知字段在加载与签名前 Fail Closed 拒绝 |
+| 服务错误 | 上游模块静态资源或 Catalog 异常返回统一低敏错误，不透出路径/Digest |
+| 无权限 403 | 无对应 Capability 不生成菜单、直达路由拒绝，且不发起 `<script>` 拉取 |
+| 跨 Tenant 拒绝 | Tenant 切换即销毁旧模块与旧 Host Broker，跨租户上下文彻底隔离 |
+| 冲突 409 | 版本/注册导出名不匹配时卸载 Script 并拒绝挂载，禁止新旧版本混用 |
+| 过期 401 | 会话过期由 Shell 统一触发重新认证，模块无法访问 Refresh Token |
+| 超时 | 模块加载超时停留在稳定失败态，不自动切换未签名备用源 |
+| 重试 | 显式 Retry 仅复用相同签名 Pin 与 SRI 重新请求 |
+| 恢复 | 校验通过后正常挂载 Owner 模块并恢复键盘可达工作面 |
+
+### 实现后验证回写（2026-12-14）
+
+- **真实浏览器截图与验收证据**：`final_step_65.png`（7 大业务模块经签名 Catalog + SRI 成功挂载）、`final_step_96.png`（桌面与窄屏 `430x900` 模块工作面）、`final_step_122.png`（Monitoring 9 视图）、`final_step_140.png`（Roles）、`final_step_146.png`（Infrastructure）。
+- **自动化测试与静态门禁**：`praxis-console` 测试 `71/71` 通过（含 SRI 篡改 Fail-Closed、Broker Audience/Path/Header 隔离与 Catalog 验签测试）；全部 8 个前端仓库 `tsc --noEmit` PASS，0 处原生 `<select>`/`<input type="checkbox">`/`<details>`。
+- **键盘路径与状态矩阵**：Loading (`role="status"`)、Failure (`role="alert"`)、Retry 按钮及模块挂载后焦点可达性验证通过；11 态覆盖完整。
+- **偏差说明**：无相对设计边界的偏差；所有模块继续严格经由 Ed25519 签名 Catalog + 浏览器原生 SRI 加载。

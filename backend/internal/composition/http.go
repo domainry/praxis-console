@@ -4,11 +4,12 @@ import (
 	"net/http"
 
 	"github.com/domainry/domainry-runtime/pkg/runtimeengine"
-	"github.com/domainry/praxis-console/backend/internal/httpapi"
+	"github.com/domainry/praxis-console/internal/httpapi"
+	monitoringbinding "github.com/domainry/praxis-console/internal/runtimebindings/consolemonitoring"
 )
 
-func HTTP() runtimeengine.HTTPFactory {
-	return func(engine runtimeengine.Engine) http.Handler {
-		return httpapi.New(engine)
+func HTTP(monitoring *monitoringbinding.Recorder) runtimeengine.HTTPFactory {
+	return func(runtimeengine.Engine) http.Handler {
+		return httpapi.New(monitoring)
 	}
 }
