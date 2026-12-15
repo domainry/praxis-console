@@ -16,14 +16,14 @@ praxis-choice {
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
-  height: 42px;
-  padding: 0 36px 0 14px;
-  border-radius: 10px;
+  height: 38px;
+  padding: 0 34px 0 12px;
+  border-radius: 8px;
   border: 1px solid var(--praxis-input);
   color: var(--praxis-ink);
   background: white;
   box-shadow: 0 1px 2px rgba(23, 25, 28, 0.04);
-  font: 400 14px/1.5 var(--praxis-font);
+  font: 400 13.5px/1.4 var(--praxis-font);
   text-overflow: ellipsis;
   cursor: text;
   outline: none;
@@ -103,15 +103,15 @@ praxis-choice {
   z-index: 200;
   inset: auto;
   margin: 0;
-  padding: 6px;
+  padding: 4px;
   box-sizing: border-box;
   border: 1px solid var(--praxis-line);
-  border-radius: 12px;
+  border-radius: 10px;
   background: white;
-  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.05);
   color: var(--praxis-ink);
   text-align: left;
-  font: 14px/1.5 var(--praxis-font);
+  font: 13px/1.4 var(--praxis-font);
   letter-spacing: normal;
   white-space: normal;
   pointer-events: auto;
@@ -128,8 +128,9 @@ praxis-choice {
   max-height: inherit;
   overflow-y: auto;
   overscroll-behavior: contain;
-  display: grid;
-  gap: 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
 }
 
 .pr-choice-popup [role=option] {
@@ -137,15 +138,33 @@ praxis-choice {
   align-items: center;
   justify-content: space-between;
   cursor: pointer;
-  padding: 8px 10px;
-  gap: 10px;
-  border-radius: 8px;
-  overflow-wrap: anywhere;
-  transition: background-color 120ms ease, color 120ms ease;
+  padding: 6px 10px;
+  gap: 8px;
+  border-radius: 6px;
+  min-height: 30px;
+  box-sizing: border-box;
+  transition: background-color 100ms ease, color 100ms ease;
 }
 
-.pr-choice-popup [role=option] > div {
+.pr-choice-popup [role=option] > .pr-choice-option-main {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
   min-width: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.pr-choice-branch {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-left: 1.5px solid var(--praxis-line);
+  border-bottom: 1.5px solid var(--praxis-line);
+  border-bottom-left-radius: 2px;
+  transform: translateY(-2px);
+  margin-right: 1px;
 }
 
 .pr-choice-popup [role=option] > svg {
@@ -164,8 +183,13 @@ praxis-choice {
 
 .pr-choice-popup [role=option] strong {
   display: block;
-  font-size: 13.5px;
-  line-height: 20px;
+  flex-shrink: 0;
+  max-width: 62%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 18px;
   font-weight: 500;
   color: inherit;
 }
@@ -176,9 +200,13 @@ praxis-choice {
 
 .pr-choice-popup [role=option] small {
   display: block;
-  font: 12px/17px var(--praxis-font);
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 11.5px/16px var(--praxis-font);
   color: var(--praxis-meta);
-  margin-top: 1px;
 }
 
 .pr-choice-info {

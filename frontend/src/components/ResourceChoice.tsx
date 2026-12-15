@@ -121,15 +121,15 @@ export function ChoiceInput({ config, locale, help }: { config: Config; locale: 
     const place = () => {
       const box = target.getBoundingClientRect()
       const viewport = window.visualViewport
-      const width = Math.min(window.innerWidth - 20, Math.max(260, box.width))
+      const width = Math.min(window.innerWidth - 20, Math.min(340, Math.max(220, box.width)))
       const top = viewport?.offsetTop ?? 0
       const below = top + (viewport?.height ?? window.innerHeight) - box.bottom
       const above = box.top - top
       const up = below < 225 && above > below
       Object.assign(panel.style, {
         width: width + "px", left: Math.max(10, Math.min(box.left, window.innerWidth - width - 10)) + "px",
-        top: (up ? box.top - 5 : box.bottom + 5) + "px", transform: up ? "translateY(-100%)" : "none",
-        maxHeight: Math.max(75, Math.min(300, (up ? above : below) - 14)) + "px",
+        top: (up ? box.top - 4 : box.bottom + 4) + "px", transform: up ? "translateY(-100%)" : "none",
+        maxHeight: Math.max(75, Math.min(260, (up ? above : below) - 14)) + "px",
       })
     }
     panel.showPopover?.()
@@ -204,13 +204,21 @@ export function ChoiceInput({ config, locale, help }: { config: Config; locale: 
         const el = event.currentTarget
         if (limit < matches.length && el.scrollHeight - el.scrollTop - el.clientHeight < 50) setLimit(limit + batch)
       }}>
-        {available && matches.slice(0, limit).map((item, i) =>
-          <div key={item.value} role="option" id={listId + "-" + i} aria-selected={item.value === value} data-active={i === index}
-            style={{ paddingInlineStart: 10 + Math.min(5, Number(item.meta?.depth ?? 0)) * 14 }}
+        {available && matches.slice(0, limit).map((item, i) => {
+          const depth = Math.min(5, Number(item.meta?.depth ?? 0))
+          return <div key={item.value} role="option" id={listId + "-" + i} aria-selected={item.value === value} data-active={i === index}
+            data-depth={depth > 0 ? depth : undefined}
+            title={item.detail ? `${item.label} — ${item.detail}` : item.label}
+            style={{ paddingInlineStart: 10 + depth * 12 }}
             onClick={() => choose(item)}>
-            <div><strong>{item.label}</strong>{item.detail && <small>{item.detail}</small>}</div>
-            {item.value === value && <Check size={15} aria-hidden />}
-          </div>)}
+            <div className="pr-choice-option-main">
+              {depth > 0 && <span className="pr-choice-branch" aria-hidden />}
+              <strong>{item.label}</strong>
+              {item.detail && <small>{item.detail}</small>}
+            </div>
+            {item.value === value && <Check size={14} aria-hidden />}
+          </div>
+        })}
       </div>
       {(!available || !matches.length) && <div className="pr-choice-info" role="status">
         {loading && <LoaderCircle size={14} />}
