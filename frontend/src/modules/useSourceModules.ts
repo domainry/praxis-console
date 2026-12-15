@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 
 import type { IdentitySession } from "../auth-client"
 import type { ConsoleModuleRoute, ConsoleSourceModule } from "./contracts"
-import { fetchModuleCatalog } from "./transport"
+import { fetchModuleCatalog, ModuleCatalogError } from "./transport"
 import { reportConsoleObservation } from "../monitoring"
 
 export type AuthorizedModuleRoute = { module: ConsoleSourceModule; route: ConsoleModuleRoute }
@@ -18,7 +18,7 @@ export function authorizedModuleRoutes(modules: ConsoleSourceModule[], capabilit
 }
 
 export function useSourceModules(session: IdentitySession) {
-  const [result, setResult] = useState<{ session: IdentitySession; status: "ready" | "failed"; modules: ConsoleSourceModule[] }>()
+  const [result, setResult] = useState<{ session: IdentitySession; status: "ready" | "failed"; reference?: string; modules: ConsoleSourceModule[] }>()
   const [attempt, setAttempt] = useState(0)
   const retry = useCallback(() => {
     setResult(undefined)
@@ -34,9 +34,13 @@ export function useSourceModules(session: IdentitySession) {
         void reportConsoleObservation(session, "module_catalog", "succeeded")
         if (active) setResult({ session, status: "ready", modules: catalog.modules })
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         void reportConsoleObservation(session, "module_catalog", "failed")
-        if (active) setResult({ session, status: "failed", modules: [] })
+        const reference = error instanceof ModuleCatalogError
+          ? [error.message, `HTTP ${error.status}`, error.requestID].filter(Boolean).join(" · ")
+          : error instanceof Error && error.message === "console.module_catalog_invalid"
+            ? "console.module_catalog_invalid" : "console.module_catalog_unavailable"
+        if (active) setResult({ session, status: "failed", reference, modules: [] })
       })
     return () => { active = false }
   }, [session, attempt])
@@ -45,5 +49,5 @@ export function useSourceModules(session: IdentitySession) {
     return authorizedModuleRoutes(state.modules, capabilities)
   }, [capabilities, state.modules])
 
-  return { status: state.status, modules: state.modules, capabilities, routes, retry }
+  return { status: state.status, reference: state.status === "failed" ? state.reference : undefined, modules: state.modules, capabilities, routes, retry }
 }

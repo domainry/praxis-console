@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 afterEach(() => {
+  sessionStorage.clear()
   vi.unstubAllGlobals()
   vi.resetModules()
 })
@@ -31,6 +32,30 @@ describe("Console browser monitoring boundary", () => {
     expect(String(init.body)).not.toContain("tenant")
     expect(String(init.body)).not.toContain("url")
     expect(String(init.body)).not.toContain("error")
+  })
+
+  it("coalesces a burst of successes across reloads without suppressing failures", async () => {
+    const request = vi.fn().mockResolvedValue(new Response(null, { status: 204 }))
+    vi.stubGlobal("fetch", request)
+    const session = { access_token: "private" }
+    const first = await import("./monitoring")
+    await first.reportConsoleObservation(session, "module_catalog", "succeeded")
+    vi.resetModules()
+    const next = await import("./monitoring")
+    await next.reportConsoleObservation(session, "module_catalog", "succeeded")
+    await next.reportConsoleObservation(session, "module_catalog", "failed")
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(JSON.stringify(sessionStorage)).not.toContain("private")
+  })
+
+  it("backs off for the current tab when observations hit the server limit", async () => {
+    const request = vi.fn().mockResolvedValue(new Response(null, { status: 429 }))
+    vi.stubGlobal("fetch", request)
+    const { reportConsoleObservation } = await import("./monitoring")
+    const session = { access_token: "session" }
+    await reportConsoleObservation(session, "page_availability", "succeeded")
+    await reportConsoleObservation(session, "page_availability", "succeeded")
+    expect(request).toHaveBeenCalledTimes(1)
   })
 
   it("never blocks the product when observation delivery fails", async () => {

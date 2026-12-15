@@ -34,6 +34,7 @@ export default defineConfig(({ mode }) => {
   const guardTarget = env.VITE_PRAXIS_LLM_GUARD_PROXY_TARGET
   const monitoringTarget = env.VITE_PRAXIS_MONITORING_PROXY_TARGET
   const controlTarget = env.VITE_PRAXIS_CONTROL_PROXY_TARGET
+  const pluginsTarget = env.VITE_PRAXIS_PLUGINS_PROXY_TARGET
   const proxy = {
     ...(identityTarget ? {
       "/praxis/modules/praxis-identity": { target: identityTarget, changeOrigin: true },
@@ -69,6 +70,11 @@ export default defineConfig(({ mode }) => {
       "/praxis/modules/praxis-control": { target: controlTarget, changeOrigin: true },
       "/api/control-management": { target: controlTarget, changeOrigin: true },
       "/api/code/v1/auth": { target: controlTarget, changeOrigin: true },
+    } : {}),
+    ...(pluginsTarget ? {
+      "/praxis/modules/praxis-plugins": { target: pluginsTarget, changeOrigin: true },
+      "/api/plugins-management": { target: pluginsTarget, changeOrigin: true },
+      "/api/plugins/v1/auth": { target: pluginsTarget, changeOrigin: true },
     } : {}),
     ...(apiForwarders(env.VITE_PRAXIS_API_PROXY_TARGET) ?? {}),
   }

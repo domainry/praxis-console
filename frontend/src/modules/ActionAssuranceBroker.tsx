@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
-import { ShieldCheck, X } from "lucide-react"
+import { X } from "lucide-react"
 
 import { authClient, type ActionAssuranceRequest, type IdentityProviderChallenge, type IdentitySession } from "../auth-client"
 import { AccessibleDialog } from "../components/AccessibleDialog"
@@ -73,8 +73,7 @@ export function useActionAssuranceBroker(session: IdentitySession, locale: Suppo
   }
 
   const dialog = pending ? <AccessibleDialog ariaLabel={shellMessage(locale, "assurance.title")} className="confirmation-dialog" onClose={() => finish()}>
-    <header><div><p className="page-eyebrow">{shellMessage(locale, "assurance.eyebrow")}</p><h2>{shellMessage(locale, "assurance.title")}</h2></div><Button variant="ghost" size="icon" aria-label={shellMessage(locale, "assurance.cancel")} onClick={() => finish()}><X /></Button></header>
-    <div className="confirmation-copy"><span aria-hidden="true"><ShieldCheck /></span><p>{shellMessage(locale, "assurance.description")}</p></div>
+    <header><div><p className="page-eyebrow">{shellMessage(locale, "assurance.eyebrow")}</p><span className="praxis-title"><h2>{shellMessage(locale, "assurance.title")}</h2><praxis-tip label={shellMessage(locale, "assurance.title")} text={shellMessage(locale, "assurance.description")} /></span></div><Button variant="ghost" size="icon" aria-label={shellMessage(locale, "assurance.cancel")} onClick={() => finish()}><X /></Button></header>
     <label className="confirmation-input"><span>{shellMessage(locale, "assurance.codeLabel")}</span><Input autoFocus inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" value={code} aria-invalid={Boolean(error)} aria-describedby={error ? "action-assurance-error" : pending.challenge.masked_destination ? "action-assurance-destination" : undefined} onChange={(event) => { setCode(event.target.value.replace(/\D/g, "").slice(0, 6)); setError(""); }} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void verify(); } }} />
       {pending.challenge.masked_destination ? <small id="action-assurance-destination">{shellMessage(locale, "assurance.destination", { destination: pending.challenge.masked_destination })}</small> : null}
       {error ? <small id="action-assurance-error" role="alert">{error}</small> : null}

@@ -1,0 +1,89 @@
+.praxis-title {
+  display: inline-flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+  gap: 5px !important;
+  min-width: 0;
+}
+
+.praxis-title > :is(h1, h2, h3, h4, h5, h6, label, strong, span, p) {
+  margin: 0 !important;
+}
+
+praxis-tip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  line-height: 1;
+}
+
+praxis-tip > button {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 50%;
+  color: var(--praxis-meta);
+  background: transparent;
+  cursor: help;
+  line-height: 1;
+}
+
+praxis-tip > button::before {
+  content: "?";
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 15px;
+  height: 15px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  font: 600 11px/1 var(--praxis-font);
+}
+
+praxis-tip > button:is(:hover, :focus-visible),
+praxis-tip:has(:popover-open) > button {
+  background: transparent;
+  color: var(--praxis-action);
+}
+
+praxis-tip > button:focus-visible {
+  outline: 2px solid var(--praxis-focus);
+  outline-offset: 1px;
+}
+
+praxis-tip > [role="tooltip"]:not(:popover-open) {
+  display: none !important;
+}
+
+praxis-tip > [role="tooltip"] {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: max-content;
+  max-width: min(22rem, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--praxis-ink);
+  color: white;
+  font: 400 13px/20px var(--praxis-font);
+  text-align: start;
+  letter-spacing: normal;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  box-shadow: 0 4px 16px rgb(23 36 59 / 15%);
+}
+
+@media (pointer: coarse) {
+  praxis-tip > button { position: relative; }
+  praxis-tip > button::after { content: ""; position: absolute; inset: -6px; }
+}

@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useRef, useState } from "react"
 import { Building2, ChevronDown } from "lucide-react"
 
+import "@/components/ui/help-tip"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select } from "@/components/ui/select"
@@ -18,6 +19,7 @@ import {
   type IdentitySession,
   type IdentityTenantMembership,
 } from "./auth-client"
+import { identityFailureDetails, passwordFailureMessage } from "./failure-messages"
 import { EnterpriseShell } from "./EnterpriseShell"
 import { reportConsoleObservation } from "./monitoring"
 
@@ -101,12 +103,14 @@ function LanguageSelector({ locale, onChange }: { locale: SupportedLocale; onCha
 }
 
 type LocalizedNotice =
-  | { kind: "key"; key: Parameters<typeof shellMessage>[1]; params?: Record<string, string> }
+  | { kind: "key"; key: Parameters<typeof shellMessage>[1]; params?: Record<string, string>; error?: IdentityError }
   | { kind: "text"; text: string }
 
 function renderNotice(locale: SupportedLocale, notice: LocalizedNotice | null): string {
   if (!notice) return ""
-  return notice.kind === "key" ? shellMessage(locale, notice.key, notice.params) : notice.text
+  if (notice.kind === "text") return notice.text
+  const message = shellMessage(locale, notice.key, notice.params)
+  return notice.error ? `${message} ${identityFailureDetails(locale, notice.error)}` : message
 }
 
 function LoginPage({
@@ -181,7 +185,10 @@ function LoginPage({
       } else if (cause instanceof IdentityTenantSelectionRequired) {
         onTenantSelection(cause)
       } else {
-        setNotice({ kind: "key", key: "auth.errorLogin" })
+        const error = cause instanceof IdentityError ? cause : undefined
+        const key = error?.status === 429 ? "auth.errorThrottled"
+          : error?.status === 401 || error?.status === 403 ? "auth.errorRejected" : "auth.errorLogin"
+        setNotice({ kind: "key", key, error })
       }
     } finally {
       setSubmitting(false)
@@ -239,9 +246,8 @@ function LoginPage({
     <main className="login-page">
       <LanguageSelector locale={locale} onChange={onLocaleChange} />
       <aside className="login-story" aria-label={shellMessage(locale, "auth.storyAria")}>
-        <span className="product-mark" aria-hidden="true">P</span>
+        <div className="login-brand"><span className="product-mark" aria-hidden="true">P</span>Praxis</div>
         <div className="login-story-copy">
-          <p className="eyebrow">Praxis Console</p>
           <h1>{shellMessage(locale, "auth.storyTitle")}</h1>
           <p>{shellMessage(locale, "auth.storyDescription")}</p>
         </div>
@@ -249,7 +255,6 @@ function LoginPage({
       <section className="login-panel" aria-labelledby="login-title">
         <form className="login-card" onSubmit={challenge ? verify : enterprise ? discoverEnterpriseProviders : submit}>
           <div>
-            <p className="eyebrow">{shellMessage(locale, "auth.eyebrow")}</p>
             <h2 id="login-title">{shellMessage(locale, challenge ? "auth.challengeTitle" : enterprise ? "auth.enterpriseTitle" : "auth.loginTitle")}</h2>
             <p className="muted">{challenge ? shellMessage(locale, "auth.challengeDescription", { provider: challenge.provider }) : shellMessage(locale, enterprise ? "auth.enterpriseDescription" : "auth.loginDescription")}</p>
           </div>
@@ -259,15 +264,17 @@ function LoginPage({
             <Input autoFocus inputMode="numeric" autoComplete="one-time-code" value={verificationCode} onChange={(event) => setVerificationCode(event.target.value.trim())} />
             {challenge.masked_destination && <small className="muted">{shellMessage(locale, "auth.codeSent", { destination: challenge.masked_destination })}</small>}
           </label> : enterprise ? <div className="grid gap-2">
-            <label htmlFor="enterprise-domain">{shellMessage(locale, "auth.enterpriseDomain")}</label>
+            <span className="praxis-title">
+              <label htmlFor="enterprise-domain">{shellMessage(locale, "auth.enterpriseDomain")}</label>
+              <praxis-tip label={shellMessage(locale, "auth.enterpriseDomain")} text={shellMessage(locale, "auth.enterpriseDomainHelp")} description-id="enterprise-domain-help" />
+            </span>
             <Input id="enterprise-domain" autoFocus autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={253}
               aria-describedby="enterprise-domain-help" value={domain} disabled={submitting || Boolean(providerSubmitting)}
               onChange={(event) => { setDomain(event.target.value); setDiscovery(null); setNotice(null) }} />
-            <small id="enterprise-domain-help" className="muted">{shellMessage(locale, "auth.enterpriseDomainHelp")}</small>
           </div> : <>
             <label>
               <span>{shellMessage(locale, "auth.loginLabel")}</span>
-              <Input autoComplete="username" value={login} onChange={(event) => setLogin(event.target.value)} />
+              <Input autoCapitalize="none" spellCheck={false} autoComplete="username" value={login} onChange={(event) => setLogin(event.target.value)} />
             </label>
             <label>
               <span>{shellMessage(locale, "auth.passwordLabel")}</span>
@@ -336,9 +343,8 @@ function TenantSelectionPage({
     <main className="login-page">
       <LanguageSelector locale={locale} onChange={onLocaleChange} />
       <aside className="login-story" aria-label={shellMessage(locale, "tenant.storyAria")}>
-        <span className="product-mark" aria-hidden="true">P</span>
+        <div className="login-brand"><span className="product-mark" aria-hidden="true">P</span>Praxis</div>
         <div className="login-story-copy">
-          <p className="eyebrow">Praxis Console</p>
           <h1>{shellMessage(locale, "tenant.storyTitle")}</h1>
           <p>{shellMessage(locale, "tenant.storyDescription")}</p>
         </div>
@@ -376,6 +382,7 @@ function TenantSelectionPage({
 function PasswordInput({
   id,
   label,
+  help,
   locale,
   autoComplete,
   value,
@@ -383,19 +390,29 @@ function PasswordInput({
 }: {
   id: string
   label: string
+  help?: string
   locale: SupportedLocale
   autoComplete: "current-password" | "new-password"
   value: string
   onChange: (value: string) => void
 }) {
   const [visible, setVisible] = useState(false)
+  const helpId = help ? `${id}-help` : undefined
   return (
     <div className="form-field">
-      <label htmlFor={id}>{label}</label>
+      {help ? (
+        <span className="praxis-title">
+          <label htmlFor={id}>{label}</label>
+          <praxis-tip label={label} text={help} description-id={helpId} />
+        </span>
+      ) : (
+        <label htmlFor={id}>{label}</label>
+      )}
       <span className="password-field">
         <Input
           id={id}
           autoComplete={autoComplete}
+          aria-describedby={helpId}
           type={visible ? "text" : "password"}
           value={value}
           onChange={(event) => onChange(event.target.value)}
@@ -456,8 +473,8 @@ function PasswordChangePage({
     setError("")
     try {
       onChanged(await authClient.changePassword(session, currentPassword, newPassword))
-    } catch {
-      setError(shellMessage(locale, "password.errorUpdate"))
+    } catch (error) {
+      setError(passwordFailureMessage(locale, error))
     } finally {
       setSubmitting(false)
     }
@@ -467,7 +484,7 @@ function PasswordChangePage({
     <main className="login-page">
       <LanguageSelector locale={locale} onChange={onLocaleChange} />
       <aside className="login-story" aria-label={shellMessage(locale, "password.storyAria")}>
-        <span className="product-mark" aria-hidden="true">P</span>
+        <div className="login-brand"><span className="product-mark" aria-hidden="true">P</span>Praxis</div>
         <div className="login-story-copy">
           <p className="eyebrow">Praxis Security</p>
           <h1>{shellMessage(locale, "password.storyTitle")}</h1>
@@ -490,12 +507,8 @@ function PasswordChangePage({
           </div>
           {error && <p className="error-banner" role="alert">{error}</p>}
           <PasswordInput id="current-password" label={shellMessage(locale, "password.current")} locale={locale} autoComplete="current-password" value={currentPassword} onChange={setCurrentPassword} />
-          <PasswordInput id="new-password" label={shellMessage(locale, "password.next")} locale={locale} autoComplete="new-password" value={newPassword} onChange={setNewPassword} />
+          <PasswordInput id="new-password" label={shellMessage(locale, "password.next")} help={shellMessage(locale, "password.requirementsDescription")} locale={locale} autoComplete="new-password" value={newPassword} onChange={setNewPassword} />
           <PasswordInput id="confirm-password" label={shellMessage(locale, "password.confirm")} locale={locale} autoComplete="new-password" value={confirmation} onChange={setConfirmation} />
-          <div className="password-guidance">
-            <strong>{shellMessage(locale, "password.requirementsTitle")}</strong>
-            <span>{shellMessage(locale, "password.requirementsDescription")}</span>
-          </div>
           <div className="form-actions">
             <Button type="submit" disabled={submitting}>{shellMessage(locale, submitting ? "password.updating" : "password.update")}</Button>
             <Button type="button" variant="outline" onClick={() => void onLogout()}>{shellMessage(locale, "account.signOut")}</Button>

@@ -93,6 +93,17 @@ describe.runIf(Boolean(runtimeOrigin && credentialPath))("real Console and Ident
     expect(await screen.findByRole("button", { name: "打开 单点登录" })).toBeInTheDocument()
     expect(requests).toContainEqual({ path: "/api/console/modules", method: "GET", bearer: true, status: 200 })
 
+    const identity = screen.getByRole("button", { name: "组织与权限" })
+    const overview = screen.getByRole("button", { name: "运行监控" })
+    await user.click(identity)
+    expect(identity).toHaveAttribute("aria-expanded", "true")
+    expect(overview).toHaveAttribute("aria-expanded", "false")
+    await user.click(overview)
+    expect(overview).toHaveAttribute("aria-expanded", "true")
+    expect(identity).toHaveAttribute("aria-expanded", "false")
+    await user.click(overview)
+    expect(overview).toHaveAttribute("aria-expanded", "false")
+
     cleanup()
     render(<App />)
     expect(await screen.findByRole("button", { name: "打开 单点登录" })).toBeInTheDocument()

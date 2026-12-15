@@ -56,6 +56,17 @@ describe("trusted Source Owner module loader", () => {
     await expect(loading).resolves.toMatchObject({ moduleKey: "praxis-identity", ownerService: "praxis-identity", version: "0.1.0" })
   })
 
+  it("reports a shared asset load once across concurrent and cached page visits", async () => {
+    const observe = vi.fn()
+    const first = loadSourceModule(sourceModule(), observe)
+    const second = loadSourceModule(sourceModule(), observe)
+    window.__PRAXIS_CONSOLE_SOURCE_MODULE_REGISTRY_V1__?.register(registration())
+    document.querySelector("script[data-praxis-source-module]")?.dispatchEvent(new Event("load"))
+    await Promise.all([first, second])
+    await loadSourceModule(sourceModule(), observe)
+    expect(observe).toHaveBeenCalledExactlyOnceWith("succeeded")
+  })
+
   it("rejects a registration whose Source Owner does not match the signed catalog", async () => {
     const loading = loadSourceModule(sourceModule())
     const script = document.querySelector<HTMLScriptElement>('script[data-praxis-source-module="praxis-identity@0.1.0"]')

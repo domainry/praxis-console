@@ -1,0 +1,76 @@
+/* Keep the original row, actions and column selection when a table becomes a list. */
+.source-module-mount [data-praxis-records] {
+  container-type: inline-size;
+  min-width: 0;
+  max-height: max(360px, calc(100dvh - 380px));
+  overflow: auto;
+  scroll-padding-block: 44px 8px;
+}
+
+.source-module-mount [data-praxis-records] table { width: 100%; min-width: 0; }
+.source-module-mount [data-praxis-records] th { position: sticky; z-index: 1; top: 0; background: var(--praxis-subtle); }
+.source-module-mount [data-praxis-records] td { overflow-wrap: anywhere; }
+
+@container (640px <= width < 900px) {
+  .source-module-mount [data-praxis-records] :is(th, td) {
+    padding-inline: 8px;
+    white-space: normal;
+  }
+  .source-module-mount [data-praxis-records] th {
+    height: auto;
+    padding-block: 10px;
+    letter-spacing: normal;
+  }
+  .source-module-mount [data-praxis-records] td :is(code, button) { white-space: normal; overflow-wrap: anywhere; }
+}
+
+@container (width < 640px) {
+  .source-module-mount [data-praxis-records] :is(table, tbody, tr) { display: block; width: 100%; min-width: 0; }
+  .source-module-mount [data-praxis-records] thead {
+    display: block;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .source-module-mount [data-praxis-records] tbody tr {
+    height: auto;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--praxis-line);
+  }
+  .source-module-mount [data-praxis-records] tbody tr:last-child { border-bottom: 0; }
+  .source-module-mount [data-praxis-records] tbody td {
+    display: block;
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    height: auto;
+    padding: 3px 0;
+    border: none;
+    white-space: normal;
+    text-align: left;
+  }
+  .source-module-mount [data-praxis-records] tbody td[data-label]:not([data-label=""]) {
+    display: grid;
+    grid-template-columns: minmax(0, 34%) minmax(0, 1fr);
+    align-items: baseline;
+    justify-items: start;
+    gap: 10px;
+  }
+  .source-module-mount [data-praxis-records] td[data-label]:not([data-label=""])::before {
+    content: attr(data-label);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 20px;
+    color: var(--praxis-secondary);
+  }
+  .source-module-mount [data-praxis-records] td > * { min-width: 0; max-width: 100%; }
+  .source-module-mount [data-praxis-records] td code { white-space: normal; overflow-wrap: anywhere; }
+  .source-module-mount [data-praxis-records] td button { min-height: 40px; white-space: normal; }
+}
+
+@media (max-width: 899px) {
+  .source-module-mount [data-praxis-records] { max-height: none; }
+}

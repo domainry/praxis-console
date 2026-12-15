@@ -1,0 +1,55 @@
+/* A shared contract for independently mounted Console pages. */
+.source-module-mount [data-praxis-tabs] {
+  display: flex;
+  align-items: stretch;
+  gap: 24px;
+  margin: 0 0 16px;
+  border-bottom: 1px solid #dce0e6;
+}
+
+.source-module-mount [data-praxis-tabs] > [role="tab"] {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  padding: 8px 4px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--praxis-secondary);
+  box-shadow: none;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 20px;
+  text-align: center;
+  text-wrap: balance;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  transition: color 150ms ease;
+}
+
+.source-module-mount [data-praxis-tabs] > [role="tab"]:hover { color: var(--praxis-ink); }
+.source-module-mount [data-praxis-tabs] > [role="tab"][aria-selected="true"] { color: var(--praxis-action); }
+.source-module-mount [data-praxis-tabs] > [aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 2px;
+  background: currentColor;
+}
+
+.source-module-mount [data-praxis-tabs] > [role="tab"]:focus-visible {
+  outline: 3px solid var(--praxis-focus);
+  outline-offset: -3px;
+  border-radius: 6px;
+}
+
+@media (max-width: 620px) {
+  .source-module-mount [data-praxis-tabs] { gap: 6px; margin-bottom: 12px; }
+  .source-module-mount [data-praxis-tabs] > [role="tab"] { flex: 1 1 auto; font-size: 13px; }
+}

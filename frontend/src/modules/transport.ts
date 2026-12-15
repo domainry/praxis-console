@@ -52,6 +52,17 @@ type TargetSession = {
   browserSessionPath: string
 }
 
+export class ModuleCatalogError extends Error {
+  readonly status: number
+  readonly requestID: string
+
+  constructor(response: Response) {
+    super("console.module_catalog_unavailable")
+    this.status = response.status
+    this.requestID = requestIdentifier(response)
+  }
+}
+
 export async function fetchModuleCatalog(session: IdentitySession): Promise<ConsoleModuleCatalog> {
   const headers = new NativeHeaders()
   nativeHeaderSet.call(headers, "Accept", "application/json")
@@ -64,7 +75,7 @@ export async function fetchModuleCatalog(session: IdentitySession): Promise<Cons
     redirect: "error",
     referrerPolicy: "no-referrer",
   })
-  if (!response.ok || mediaType(response) !== "application/json") throw new Error("console.module_catalog_unavailable")
+  if (!response.ok || mediaType(response) !== "application/json") throw new ModuleCatalogError(response)
   const declared = Number(nativeHeaderGet.call(response.headers, "Content-Length"))
   if (Number.isFinite(declared) && declared > 256 * 1024) throw new Error("console.module_catalog_invalid")
   const text = await nativeResponseText.call(response)
@@ -306,8 +317,24 @@ function assertTargetSessionGeneration(generation: number): void {
   if (generation !== targetSessionGeneration) throw new Error("console.module_session_cancelled")
 }
 
+export class ModuleAuthorizationError extends Error {
+  readonly status: number
+  readonly requestID: string
+
+  constructor(code: string, response: Response) {
+    super(code)
+    this.status = response.status
+    this.requestID = requestIdentifier(response)
+  }
+}
+
+export function requestIdentifier(response: Response): string {
+  const value = nativeHeaderGet.call(response.headers, "X-Request-ID") ?? ""
+  return /^[a-z0-9_.:-]{1,128}$/i.test(value) ? value : ""
+}
+
 function authorizationCode(response: Response, callbackURL: string, expectedState: string): string {
-  if (response.status !== 204 || !response.url) throw new Error("console.module_authorization_failed")
+  if (response.status !== 204 || !response.url) throw new ModuleAuthorizationError("console.module_authorization_failed", response)
   const expected = new NativeURL(callbackURL)
   const returned = new NativeURL(response.url)
   const code = returned.searchParams.getAll("code")
@@ -315,13 +342,13 @@ function authorizationCode(response: Response, callbackURL: string, expectedStat
   if (returned.origin !== expected.origin || returned.pathname !== expected.pathname || returned.hash ||
       [...returned.searchParams.keys()].length !== 2 || code.length !== 1 || state.length !== 1 || state[0] !== expectedState ||
       !boundedOpaque(code[0], 1, 2048) || !boundedOpaque(state[0], 1, 512)) {
-    throw new Error("console.module_authorization_failed")
+    throw new ModuleAuthorizationError("console.module_authorization_failed", response)
   }
   return code[0]
 }
 
 async function parseTargetSession(response: Response, tenantID: string, binding: ConsoleModuleAPIBinding): Promise<TargetSession> {
-  if (!response.ok || mediaType(response) !== "application/json") throw new Error("console.module_session_failed")
+  if (!response.ok || mediaType(response) !== "application/json") throw new ModuleAuthorizationError("console.module_session_failed", response)
   const declared = Number(nativeHeaderGet.call(response.headers, "Content-Length"))
   if (Number.isFinite(declared) && declared > 128 * 1024) throw new Error("console.module_session_invalid")
   const text = await nativeResponseText.call(response)

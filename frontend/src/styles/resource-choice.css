@@ -1,0 +1,220 @@
+praxis-choice {
+  display: block;
+  min-width: 0;
+  width: 100%;
+  font: 14px/1.5 var(--praxis-font);
+  color: var(--praxis-ink);
+}
+
+.pr-choice {
+  position: relative;
+  min-width: 0;
+}
+
+.pr-choice > input[role="combobox"] {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  height: 42px;
+  padding: 0 36px 0 14px;
+  border-radius: 10px;
+  border: 1px solid var(--praxis-input);
+  color: var(--praxis-ink);
+  background: white;
+  box-shadow: 0 1px 2px rgba(23, 25, 28, 0.04);
+  font: 400 14px/1.5 var(--praxis-font);
+  text-overflow: ellipsis;
+  cursor: text;
+  outline: none;
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+.pr-choice:has(.pr-choice-clear) > input[role="combobox"] {
+  padding-right: 60px;
+}
+
+.pr-choice > input[role="combobox"]:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--praxis-action) 42%, var(--praxis-input));
+}
+
+.pr-choice > input[role="combobox"]:focus,
+.pr-choice > input[role="combobox"][aria-expanded="true"] {
+  outline: none;
+  border-color: var(--praxis-action);
+  box-shadow: 0 0 0 3px rgba(126, 162, 255, 0.28);
+}
+
+.pr-choice > input[role="combobox"]:disabled {
+  cursor: default;
+  color: var(--praxis-secondary);
+  background: var(--praxis-subtle);
+  box-shadow: none;
+}
+
+.pr-choice > input::placeholder {
+  color: var(--praxis-meta);
+}
+
+.pr-choice-caret,
+.pr-choice .pr-choice-clear {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--praxis-secondary);
+}
+
+.pr-choice-caret {
+  right: 12px;
+  pointer-events: none;
+  transition: transform 150ms ease, color 150ms ease;
+}
+
+.pr-choice:has(input[aria-expanded="true"]) .pr-choice-caret {
+  transform: translateY(-50%) rotate(180deg);
+  color: var(--praxis-action);
+}
+
+.pr-choice .pr-choice-clear {
+  right: 34px;
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  min-width: 0;
+  min-height: 0;
+  border: none;
+  padding: 0;
+  margin: 0;
+  border-radius: 999px;
+  color: var(--praxis-meta);
+  background: transparent;
+  cursor: pointer;
+  transition: color 120ms ease, background-color 120ms ease;
+}
+
+.pr-choice .pr-choice-clear:hover {
+  color: var(--praxis-action);
+  background: var(--praxis-selection);
+}
+
+.pr-choice-popup {
+  position: fixed;
+  z-index: 200;
+  inset: auto;
+  margin: 0;
+  padding: 6px;
+  box-sizing: border-box;
+  border: 1px solid var(--praxis-line);
+  border-radius: 12px;
+  background: white;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
+  color: var(--praxis-ink);
+  text-align: left;
+  font: 14px/1.5 var(--praxis-font);
+  letter-spacing: normal;
+  white-space: normal;
+  pointer-events: auto;
+}
+
+.pr-choice-popup:popover-open {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.pr-choice-popup [role=listbox] {
+  min-height: 0;
+  max-height: inherit;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: grid;
+  gap: 2px;
+}
+
+.pr-choice-popup [role=option] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  padding: 8px 10px;
+  gap: 10px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.pr-choice-popup [role=option] > div {
+  min-width: 0;
+}
+
+.pr-choice-popup [role=option] > svg {
+  flex: none;
+  color: var(--praxis-action);
+}
+
+.pr-choice-popup [role=option]:is([data-active=true], :hover) {
+  background: var(--praxis-subtle);
+}
+
+.pr-choice-popup [role=option][aria-selected=true] {
+  background: var(--praxis-selection);
+  color: var(--praxis-action);
+}
+
+.pr-choice-popup [role=option] strong {
+  display: block;
+  font-size: 13.5px;
+  line-height: 20px;
+  font-weight: 500;
+  color: inherit;
+}
+
+.pr-choice-popup [role=option][aria-selected=true] strong {
+  font-weight: 600;
+}
+
+.pr-choice-popup [role=option] small {
+  display: block;
+  font: 12px/17px var(--praxis-font);
+  color: var(--praxis-meta);
+  margin-top: 1px;
+}
+
+.pr-choice-info {
+  padding: 12px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--praxis-secondary);
+  font-size: 13px;
+}
+
+.pr-choice-info svg {
+  animation: pr-choice-spin 1s linear infinite;
+}
+
+@keyframes pr-choice-spin {
+  to { transform: rotate(360deg); }
+}
+
+.pr-choice-info button {
+  min-width: 0;
+  min-height: 0;
+  padding: 2px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--praxis-action);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+@media (max-width: 600px) {
+  .pr-choice > input[role="combobox"] {
+    min-height: 44px;
+  }
+  .pr-choice-popup [role=option] {
+    min-height: 44px;
+  }
+}

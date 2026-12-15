@@ -51,7 +51,12 @@ export type SourceModuleBrokerRequest = {
   init?: RequestInit
 }
 
+export type Choice = { value: string; label: string; detail?: string; parent?: string; meta?: Record<string, string> }
+export type ChoiceSource = (signal: AbortSignal, parent?: string) => Promise<Choice[]>
+export type ChoiceReader = Pick<SourceModuleHost, "locale" | "request" | "hasCapability"> & { userId: string }
+
 export type SourceModuleHost = {
+  choices?: Partial<Record<string, ChoiceSource>>
   locale: SupportedLocale
   hasCapability(capability: string): boolean
   request(input: SourceModuleBrokerRequest): Promise<Response>
@@ -62,6 +67,7 @@ export type MountedSourceModule = { unmount(): void }
 export type SourceModuleMount = (container: HTMLElement, host: SourceModuleHost) => MountedSourceModule
 
 export type SourceModuleRegistration = {
+  provideChoices?(reader: ChoiceReader, kind: string, signal: AbortSignal, parent?: string): Promise<Choice[]>
   moduleKey: string
   ownerService: string
   version: string

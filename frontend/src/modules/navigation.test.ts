@@ -3,6 +3,7 @@ import { Cpu, Users } from "lucide-react"
 
 import type { NavigationGroup } from "../navigation"
 import type { ConsoleSourceModule } from "./contracts"
+import { matchesTask } from "./tasks"
 import { mergeSourceNavigation } from "./navigation"
 
 const base: NavigationGroup[] = [{
@@ -91,4 +92,15 @@ describe("Source Owner navigation", () => {
     const result = mergeSourceNavigation([{ key: "overview", label: "企业概览", items: [] }], [selfService], "zh-CN", new Set())
     expect(result).toEqual([expect.objectContaining({ label: "安全与治理", items: [expect.objectContaining({ key: "identity/account-security", label: "账号安全" })] })])
   })
+})
+
+it("finds authorized tasks by goal, translated name or a combination of terms", () => {
+  const [group] = mergeSourceNavigation([], [usageModule], "zh-CN", new Set(["usage.own.read"]))
+  const item = group.items[0]
+  expect(matchesTask(item, group.label, "扣费", "zh-CN")).toBe(true)
+  expect(matchesTask(item, group.label, "查余额", "zh-CN")).toBe(true)
+  expect(matchesTask(item, group.label, "我的账单", "zh-CN")).toBe(true)
+  expect(matchesTask(item, group.label, "MY usage", "zh-CN")).toBe(true)
+  expect(matchesTask(item, group.label, "个人  扣费", "zh-CN")).toBe(true)
+  expect(matchesTask(item, group.label, "扣费 邀请", "zh-CN")).toBe(false)
 })

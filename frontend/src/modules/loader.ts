@@ -11,7 +11,7 @@ type RegistryWindow = Window & {
 
 installRegistry()
 
-export function loadSourceModule(module: ConsoleSourceModule): Promise<SourceModuleRegistration> {
+export function loadSourceModule(module: ConsoleSourceModule, onAssetLoad?: (outcome: "succeeded" | "failed") => void): Promise<SourceModuleRegistration> {
   const key = registrationKey(module.module_key, module.version)
   const existing = registrations.get(key)
   if (existing) return existing
@@ -19,6 +19,7 @@ export function loadSourceModule(module: ConsoleSourceModule): Promise<SourceMod
     registrations.delete(key)
     throw error
   })
+  if (onAssetLoad) void loading.then(() => onAssetLoad("succeeded"), () => onAssetLoad("failed"))
   registrations.set(key, loading)
   return loading
 }

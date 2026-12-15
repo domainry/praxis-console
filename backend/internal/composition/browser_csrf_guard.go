@@ -190,6 +190,7 @@ func rotatesCSRFToken(path string) bool {
 	subpath := normalizeAuthSubpath(path)
 	switch subpath {
 	case "/login",
+		"/change-password",
 		"/refresh",
 		"/session/tenant",
 		"/code/exchange",

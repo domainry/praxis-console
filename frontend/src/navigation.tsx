@@ -10,6 +10,8 @@ export type NavigationItem = {
   key: string
   label: string
   icon: LucideIcon
+  hint?: string
+  aliases?: string[]
   permission?: string
   sourceOwner: string
   status?: "ready" | "planned"

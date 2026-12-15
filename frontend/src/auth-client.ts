@@ -26,7 +26,11 @@ export type IdentityTenantMembership = {
   default_role?: string
   role_keys?: string[]
 }
-type IdentitySessionResponse = Omit<IdentitySession, "user"> & { user: IdentityUser }
+type IdentitySessionResponse = Omit<IdentitySession, "user" | "roles" | "permissions"> & {
+  user: IdentityUser
+  roles?: IdentityRole[] | null
+  permissions?: string[] | null
+}
 
 export type IdentityProvider = {
   key: string
@@ -198,7 +202,12 @@ function identitySessionFromResponse(payload: unknown): IdentitySession {
   }
   const raw = payload as IdentitySessionResponse
   if (!raw?.user) return raw as IdentitySession
-  return { ...raw, user: { ...raw.user, id: raw.user.user_id } }
+  return {
+    ...raw,
+    roles: raw.roles ?? [],
+    permissions: raw.permissions ?? [],
+    user: { ...raw.user, id: raw.user.user_id },
+  }
 }
 
 export type ActionAssuranceRequest = (path: "challenges" | "challenges/verify", body: Record<string, string>) => Promise<Response>

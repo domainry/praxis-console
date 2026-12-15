@@ -1,0 +1,31 @@
+:root {
+  --praxis-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans", "Microsoft YaHei", system-ui, sans-serif;
+  --praxis-canvas: #f4f6fa;
+  --praxis-subtle: #f7f9fc;
+  --praxis-ink: #17243b;
+  --praxis-secondary: #50617a;
+  --praxis-meta: #607089;
+  --praxis-line: #dce3ed;
+  --praxis-input: #b9c5d6;
+  --praxis-action: #2554ce;
+  --praxis-hover: #1b40a6;
+  --praxis-selection: #e9efff;
+  --praxis-focus: #3565df;
+  --praxis-success: #087451;
+  --praxis-warning: #935407;
+  --praxis-danger: #b52c36;
+  --praxis-info: #265bb5;
+  --praxis-control-radius: 8px;
+  --praxis-panel-radius: 12px;
+  --praxis-panel-shadow: 0 2px 4px rgb(23 36 59 / 3%);
+  --praxis-ring: 0 0 0 3px rgb(37 84 206 / 14%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :where(.enterprise-shell, .login-page, [role="dialog"], [role="alertdialog"]) * {
+    transition-duration: 0s !important;
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}

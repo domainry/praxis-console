@@ -1,18 +1,20 @@
 import { type FormEvent, type KeyboardEvent as ReactKeyboardEvent, useEffect, useMemo, useRef, useState } from "react"
-import { Building2, Check, ChevronDown, KeyRound, LogOut, Menu, Search, ShieldCheck, UserRound, X } from "lucide-react"
+import { Building2, Code2, Gauge, Layers3, LayoutDashboard, Check, ChevronDown, KeyRound, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Search, ShieldCheck, Terminal, UserRound, X } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { AccessibleDialog } from "@/components/AccessibleDialog"
 import { FailureNotice } from "@/components/SurfaceState"
+import { passwordFailureMessage } from "./failure-messages"
 import { authClient, type IdentitySession, type IdentityTenantMembership } from "@/auth-client"
-import { accessibleNavigation, navigationItem, type NavigationGroup, type NavigationGroupKey, type NavigationItem } from "@/navigation"
+import { accessibleNavigation, type NavigationGroup, type NavigationGroupKey, type NavigationItem } from "@/navigation"
 import { OverviewPage } from "@/pages/OverviewPage"
 import { AccessDeniedPage } from "@/pages/PlannedOwnerPage"
 import { languageOptions, shellMessage } from "@/locales"
+import { matchesTask } from "@/modules/tasks"
 import { mergeSourceNavigation } from "@/modules/navigation"
 import { SourceModuleCatalogState, SourceModulePage } from "@/modules/SourceModulePage"
-import { useSourceModules, type AuthorizedModuleRoute } from "@/modules/useSourceModules"
+import { useSourceModules } from "@/modules/useSourceModules"
 import type { SupportedLocale } from "@/modules/contracts"
 import { reportConsoleObservation } from "@/monitoring"
 
@@ -25,6 +27,26 @@ const navigationFocusableSelector = [
   "[href]",
   "[tabindex]:not([tabindex='-1'])",
 ].join(",")
+
+const SIDEBAR_MIN_WIDTH = 180
+const SIDEBAR_MAX_WIDTH = 360
+const SIDEBAR_DEFAULT_WIDTH = 248
+
+function readStoredSidebarWidth(): number {
+  try {
+    const raw = Number(window.localStorage.getItem("praxis.console.sidebarWidth"))
+    if (Number.isFinite(raw) && raw >= SIDEBAR_MIN_WIDTH && raw <= SIDEBAR_MAX_WIDTH) return Math.round(raw)
+  } catch { /* ignore storage restrictions */ }
+  return SIDEBAR_DEFAULT_WIDTH
+}
+
+function readStoredSidebarCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem("praxis.console.sidebarCollapsed") === "1"
+  } catch { return false }
+}
+
+const groupIcons = { identity: Building2, development: Code2, resources: Layers3, security: ShieldCheck, overview: Gauge }
 
 export function EnterpriseShell({
   session,
@@ -41,6 +63,9 @@ export function EnterpriseShell({
 }) {
   const [route, setRoute] = useState(currentRoute)
   const [navigationOpen, setNavigationOpen] = useState(false)
+  const [sidebarWidth, setSidebarWidth] = useState(readStoredSidebarWidth)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(readStoredSidebarCollapsed)
+  const [resizingSidebar, setResizingSidebar] = useState(false)
   const [compactNavigation, setCompactNavigation] = useState(() => typeof window.matchMedia === "function" && window.matchMedia("(max-width: 899px)").matches)
   const [commandOpen, setCommandOpen] = useState(false)
   const [accountOpen, setAccountOpen] = useState(false)
@@ -57,7 +82,6 @@ export function EnterpriseShell({
   const [tenantSwitching, setTenantSwitching] = useState("")
   const [tenantError, setTenantError] = useState<unknown>(null)
   const [query, setQuery] = useState("")
-  const [expandedGroups, setExpandedGroups] = useState<Set<NavigationGroupKey>>(() => new Set(["overview"]))
   const commandContainer = useRef<HTMLDivElement>(null)
   const commandTrigger = useRef<HTMLButtonElement>(null)
   const commandInput = useRef<HTMLInputElement>(null)
@@ -73,20 +97,122 @@ export function EnterpriseShell({
     [baseGroups, locale, sourceModules.capabilities, sourceModules.modules],
   )
   const items = useMemo(() => groups.flatMap((group) => group.items), [groups])
-  const current = items.find((item) => item.key === route) ?? navigationItem(route, locale) ?? navigationItem("overview", locale)!
+  const menuGroups = useMemo(() => groups.map(group => ({
+    ...group, items: group.items.filter(item => item.key !== "overview"),
+  })).filter(group => group.items.length), [groups])
+  const activeGroup = route === "overview" ? undefined : groups.find((group) => group.items.some((item) => item.key === route))
+  const activeGroupKey = activeGroup?.key ?? null
+  const [expandedGroup, setExpandedGroup] = useState(activeGroupKey)
+  const pageLabel = items.find((item) => item.key === route)?.label
+    ?? shellMessage(locale, sourceModules.status === "ready" ? "access.eyebrow" : "product.subtitle")
   const accountSecurityAvailable = sourceModules.routes.has("/identity/account-security")
   const displayName = session.user.name || session.user.email || shellMessage(locale, "role.member")
   const roles = roleSummary(session, locale)
   const tenantMemberships = session.tenant_memberships ?? []
   const currentTenant = tenantMemberships.find((membership) => membership.tenant_id === session.tenant_id)
   const tenantLabel = currentTenant?.label || shellMessage(locale, "organization.defaultName")
-  const mobileItems = ["overview"]
+  const mobileItems = ["overview", "usage/me", "secrets/mine"]
     .map((key) => items.find((item) => item.key === key))
     .filter((item): item is NavigationItem => Boolean(item))
 
   useEffect(() => {
-    if (!sourceModules.routes.has(`/${route}`)) void reportConsoleObservation(session, "page_availability", "succeeded")
-  }, [route, session, sourceModules.routes])
+    document.documentElement.style.setProperty("--praxis-sidebar-width", `${sidebarWidth}px`)
+    try { window.localStorage.setItem("praxis.console.sidebarWidth", String(sidebarWidth)) } catch { /* ignore */ }
+  }, [sidebarWidth])
+
+  useEffect(() => {
+    if (sidebarCollapsed) document.documentElement.dataset.praxisSidebarCollapsed = "true"
+    else delete document.documentElement.dataset.praxisSidebarCollapsed
+    try { window.localStorage.setItem("praxis.console.sidebarCollapsed", sidebarCollapsed ? "1" : "0") } catch { /* ignore */ }
+    return () => { delete document.documentElement.dataset.praxisSidebarCollapsed }
+  }, [sidebarCollapsed])
+
+  function startSidebarResize(event: React.PointerEvent<HTMLDivElement>) {
+    if (compactNavigation || sidebarCollapsed) return
+    event.preventDefault()
+    const startX = event.clientX
+    const startWidth = sidebarWidth
+    setResizingSidebar(true)
+    const onMove = (moveEvent: PointerEvent) => {
+      const next = Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, Math.round(startWidth + (moveEvent.clientX - startX))))
+      setSidebarWidth(next)
+    }
+    const onUp = () => {
+      setResizingSidebar(false)
+      window.removeEventListener("pointermove", onMove)
+      window.removeEventListener("pointerup", onUp)
+    }
+    window.addEventListener("pointermove", onMove)
+    window.addEventListener("pointerup", onUp)
+  }
+
+  useEffect(() => {
+    let resizeObserver: ResizeObserver | undefined
+    const findListCard = (): HTMLElement | null => {
+      const mount = document.querySelector(".source-module-mount")
+      const pageRoot = mount?.querySelector<HTMLElement>(":scope > :is(main, section, div)")
+      if (!pageRoot) return null
+      const candidates = Array.from(
+        pageRoot.querySelectorAll<HTMLElement>(":scope > :not(header):not(.pi-inline-error):not(.pc-success):not([role='status'])"),
+      ).filter((el) => el.offsetHeight > 40)
+      if (!candidates.length) return null
+      // Prefer the primary table/workspace card if there are multiple sections (e.g. summary strip + table card)
+      return candidates.find((el) => el.querySelector("table, [data-praxis-records], .pi-org-layout, .pi-org-workspace")) ?? candidates[0]
+    }
+    const syncInspectorRect = () => {
+      if (document.documentElement.dataset.praxisInspectorOpen !== "true") return
+      const card = findListCard()
+      const mount = document.querySelector(".source-module-mount")
+      const header = mount?.querySelector<HTMLElement>(":scope > :is(main, section, div) > header")
+      let top = 136
+      let height = Math.max(240, window.innerHeight - top - 24)
+      if (card) {
+        const rect = card.getBoundingClientRect()
+        top = Math.max(72, Math.min(280, Math.round(rect.top)))
+        const maxH = Math.max(240, window.innerHeight - top - 24)
+        height = Math.round(Math.min(maxH, Math.max(200, rect.height)))
+      } else if (header) {
+        const rect = header.getBoundingClientRect()
+        if (rect.bottom >= 72 && rect.bottom <= 240) top = Math.round(rect.bottom + 14)
+        height = Math.max(240, window.innerHeight - top - 24)
+      }
+      document.documentElement.style.setProperty("--praxis-inspector-top", `${top}px`)
+      document.documentElement.style.setProperty("--praxis-inspector-height", `${height}px`)
+    }
+    const attachResizeObserver = () => {
+      resizeObserver?.disconnect()
+      if (document.documentElement.dataset.praxisInspectorOpen !== "true" || typeof ResizeObserver === "undefined") return
+      const card = findListCard()
+      if (card) {
+        resizeObserver = new ResizeObserver(syncInspectorRect)
+        resizeObserver.observe(card)
+      }
+      syncInspectorRect()
+    }
+    const observer = new MutationObserver(() => {
+      attachResizeObserver()
+      window.requestAnimationFrame(attachResizeObserver)
+    })
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-praxis-inspector-open"] })
+    window.addEventListener("resize", syncInspectorRect)
+    window.addEventListener("scroll", syncInspectorRect, { passive: true })
+    attachResizeObserver()
+    return () => {
+      observer.disconnect()
+      resizeObserver?.disconnect()
+      window.removeEventListener("resize", syncInspectorRect)
+      window.removeEventListener("scroll", syncInspectorRect)
+    }
+  }, [route])
+
+  useEffect(() => {
+    document.title = `${pageLabel} · Praxis`
+    return () => { document.title = "Praxis Enterprise Console" }
+  }, [pageLabel])
+
+  useEffect(() => {
+    if (route === "overview") void reportConsoleObservation(session, "page_availability", "succeeded")
+  }, [route, session])
 
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return
@@ -137,10 +263,8 @@ export function EnterpriseShell({
   }, [compactNavigation, navigationOpen])
 
   useEffect(() => {
-    const activeGroup = groups.find((group) => group.items.some((item) => item.key === route))
-    if (!activeGroup) return
-    setExpandedGroups((currentGroups) => currentGroups.has(activeGroup.key) ? currentGroups : new Set([...currentGroups, activeGroup.key]))
-  }, [groups, route])
+    setExpandedGroup(activeGroupKey)
+  }, [activeGroupKey, route])
 
   useEffect(() => {
     const updateRoute = () => {
@@ -282,14 +406,15 @@ export function EnterpriseShell({
       const updated = await authClient.changePassword(session, currentPassword, newPassword)
       onSessionChanged(updated)
       setPasswordOpen(false)
-    } catch {
-      setPasswordError(shellMessage(locale, "password.errorUpdate"))
+    } catch (error) {
+      setPasswordError(passwordFailureMessage(locale, error))
     } finally {
       setPasswordSubmitting(false)
     }
   }
 
   function navigate(key: string) {
+    if (route === key) setExpandedGroup(activeGroupKey)
     window.location.hash = key
     setCommandOpen(false)
     setNavigationOpen(false)
@@ -310,12 +435,7 @@ export function EnterpriseShell({
   }
 
   function toggleGroup(key: NavigationGroupKey) {
-    setExpandedGroups((currentGroups) => {
-      const next = new Set(currentGroups)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
-      return next
-    })
+    setExpandedGroup((current) => current === key ? null : key)
   }
 
   function changeLocale(nextLocale: SupportedLocale) {
@@ -333,6 +453,12 @@ export function EnterpriseShell({
   }
 
   function onCommandInputKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
+    if (event.nativeEvent.isComposing) return
+    if (event.key === "Enter" && query.trim() && commandItems.length) {
+      event.preventDefault()
+      navigate(commandItems[0].key)
+      return
+    }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return
     event.preventDefault()
     focusCommandResult(event.key === "ArrowDown" ? 1 : -1)
@@ -350,10 +476,7 @@ export function EnterpriseShell({
   }
 
   const groupForItem = (item: NavigationItem) => groups.find((group) => group.items.some((candidate) => candidate.key === item.key))
-  const commandItems = items.filter((item) => {
-    const searchable = `${item.label} ${groupForItem(item)?.label ?? ""}`.toLocaleLowerCase(locale)
-    return !query.trim() || searchable.includes(query.trim().toLocaleLowerCase(locale))
-  })
+  const commandItems = items.filter(item => matchesTask(item, groupForItem(item)?.label ?? "", query, locale))
 
   return (
     <div className="enterprise-shell">
@@ -367,16 +490,53 @@ export function EnterpriseShell({
         inert={compactNavigation && !navigationOpen ? true : undefined}
         role={compactNavigation && navigationOpen ? "dialog" : undefined}
       >
-        <div className="sidebar-brand"><span className="brand-mark">P</span><div><strong>{shellMessage(locale, "product.name")}</strong><small>{shellMessage(locale, "product.subtitle")}</small></div><Button className="sidebar-close hidden max-[899px]:inline-flex" variant="ghost" size="icon" aria-label={shellMessage(locale, "navigation.close")} onClick={() => setNavigationOpen(false)}><X /></Button></div>
+        <div className="sidebar-brand"><span className="brand-mark">P</span><div><strong>{shellMessage(locale, "product.name")}</strong><small>{shellMessage(locale, "product.subtitle")}</small></div>{!compactNavigation && <button type="button" className="sidebar-collapse-btn" title={locale === "zh-CN" ? "收起菜单栏" : locale === "ja-JP" ? "メニューを折りたたむ" : "Collapse sidebar"} aria-label={locale === "zh-CN" ? "收起菜单栏" : locale === "ja-JP" ? "メニューを折りたたむ" : "Collapse sidebar"} onClick={() => setSidebarCollapsed(true)}><PanelLeftClose size={16} aria-hidden="true" /></button>}<Button className="sidebar-close hidden max-[899px]:inline-flex" variant="ghost" size="icon" aria-label={shellMessage(locale, "navigation.close")} onClick={() => setNavigationOpen(false)}><X /></Button></div>
         {tenantMemberships.length > 1
-          ? <Button unstyled type="button" className="enterprise-switcher" aria-label={shellMessage(locale, "organization.switchAria", { organization: tenantLabel })} onClick={() => { setTenantError(null); setTenantOpen(true) }}><span><Building2 /></span><div><strong>{tenantLabel}</strong><small>{roles}</small></div><ChevronDown /></Button>
-          : <div className="enterprise-switcher" aria-label={shellMessage(locale, "organization.currentAria")}><span><Building2 /></span><div><strong>{tenantLabel}</strong><small>{roles}</small></div></div>}
+          ? <Button unstyled type="button" className="enterprise-switcher" aria-label={shellMessage(locale, "organization.switchAria", { organization: tenantLabel })} onClick={() => { setTenantError(null); setTenantOpen(true) }}><span><Building2 /></span><div><strong>{tenantLabel}</strong><small title={roles}>{roles}</small></div><ChevronDown /></Button>
+          : <div className="enterprise-switcher" aria-label={shellMessage(locale, "organization.currentAria")}><span><Building2 /></span><div><strong>{tenantLabel}</strong><small title={roles}>{roles}</small></div></div>}
         <nav className="sidebar-scroll">
-          {groups.map((group) => { const expanded = expandedGroups.has(group.key); return <section className="navigation-group" key={group.key}><Button unstyled type="button" className="navigation-group-trigger" aria-expanded={expanded} onClick={() => toggleGroup(group.key)}><span>{group.label}</span><ChevronDown /></Button>{expanded && <div className="navigation-group-links">{group.items.map((item) => {
-            const Icon = item.icon
-            return <a key={item.key} href={`#${item.key}`} aria-current={route === item.key ? "page" : undefined}><Icon /><span>{item.label}</span>{item.status === "planned" && <small>{shellMessage(locale, "navigation.planned")}</small>}</a>
-          })}</div>}</section> })}
+          <a className="navigation-home" href="#overview" aria-current={route === "overview" ? "page" : undefined}
+            onClick={() => { setExpandedGroup(null); setNavigationOpen(false) }}>
+            <LayoutDashboard aria-hidden="true" />{shellMessage(locale, "group.overview")}
+          </a>
+          {menuGroups.map((group) => {
+            const GroupIcon = groupIcons[group.key]
+            const expanded = expandedGroup === group.key
+            return (
+              <section className="navigation-group" data-current={activeGroup?.key === group.key} key={group.key}>
+                <Button unstyled type="button" className="navigation-group-trigger"
+                  aria-controls={expanded ? "section-" + group.key : undefined}
+                  aria-expanded={expanded} onClick={() => toggleGroup(group.key)}>
+                  <GroupIcon aria-hidden="true" /><span>{group.label}</span><ChevronDown aria-hidden="true" />
+                </Button>
+                {expanded && <div id={"section-" + group.key} className="navigation-group-links">
+                  {group.items.map((item) => {
+                    const Icon = item.icon
+                    return (
+                      <a key={item.key} href={`#${item.key}`} onClick={() => setNavigationOpen(false)}
+                        title={item.hint} aria-current={route === item.key ? "page" : undefined}>
+                        <Icon aria-hidden="true" />
+                        <span>{item.label}</span>
+                        {item.status === "planned" && <small>{shellMessage(locale, "navigation.planned")}</small>}
+                      </a>
+                    )
+                  })}
+                </div>}
+              </section>
+            )
+          })}
         </nav>
+        {!compactNavigation && !sidebarCollapsed && (
+          <div
+            className={resizingSidebar ? "sidebar-resizer is-dragging" : "sidebar-resizer"}
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={locale === "zh-CN" ? "拖拽调整菜单栏宽度" : locale === "ja-JP" ? "サイドバーの幅を調整" : "Resize sidebar"}
+            title={locale === "zh-CN" ? "拖拽调整宽度，双击恢复默认" : locale === "ja-JP" ? "ドラッグで幅を調整、ダブルクリックでリセット" : "Drag to resize, double-click to reset"}
+            onPointerDown={startSidebarResize}
+            onDoubleClick={() => setSidebarWidth(SIDEBAR_DEFAULT_WIDTH)}
+          />
+        )}
       </aside>
 
       {navigationOpen && <Button unstyled type="button" className="navigation-scrim" aria-label={shellMessage(locale, "navigation.close")} onClick={() => setNavigationOpen(false)} />}
@@ -384,7 +544,7 @@ export function EnterpriseShell({
       <div className="enterprise-main">
         <header className="enterprise-topbar">
           <Button ref={menuToggle} className="menu-toggle hidden max-[899px]:inline-flex" variant="ghost" size="icon" aria-label={shellMessage(locale, "navigation.open")} aria-controls="primary-navigation" aria-expanded={navigationOpen} onClick={() => setNavigationOpen(true)}><Menu /></Button>
-          <div className="breadcrumb"><span>{tenantLabel}</span><strong>{current.label}</strong></div>
+          <div className="breadcrumb">{!compactNavigation && sidebarCollapsed && <button type="button" className="sidebar-expand-btn" title={locale === "zh-CN" ? "展开菜单栏" : locale === "ja-JP" ? "メニューを展開" : "Expand sidebar"} aria-label={locale === "zh-CN" ? "展开菜单栏" : locale === "ja-JP" ? "メニューを展開" : "Expand sidebar"} onClick={() => setSidebarCollapsed(false)}><PanelLeftOpen size={16} aria-hidden="true" /></button>}<span>{activeGroup && activeGroup.label !== pageLabel ? activeGroup.label : tenantLabel}</span><strong>{pageLabel}</strong></div>
           <div className="topbar-actions">
             <div ref={commandContainer} className={commandOpen ? "topbar-search is-open" : "topbar-search"}>
               {!commandOpen ? (
@@ -395,14 +555,17 @@ export function EnterpriseShell({
                   type="button"
                   aria-label={shellMessage(locale, "search.trigger")}
                   title={shellMessage(locale, "search.trigger")}
+                  aria-keyshortcuts="Control+k Meta+k"
                   aria-expanded={false}
                   onClick={() => setCommandOpen(true)}
                 >
                   <Search aria-hidden="true" />
+                  <span>{shellMessage(locale, "search.trigger")}</span>
+                  <kbd aria-hidden="true">{/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "Ctrl K"}</kbd>
                 </Button>
               ) : (
                 <div className="topbar-search-expanded" role="dialog" aria-label={shellMessage(locale, "search.dialog")}>
-                  <label className="topbar-search-field">
+                  <div className="topbar-search-field">
                     <Search aria-hidden="true" />
                     <Input
                       unstyled
@@ -413,23 +576,30 @@ export function EnterpriseShell({
                       value={query}
                       onChange={(event) => setQuery(event.target.value)}
                       onKeyDown={onCommandInputKeyDown}
-                      placeholder={shellMessage(locale, "search.trigger")}
+                      placeholder={shellMessage(locale, "search.statusPrompt")}
                     />
-                    <kbd>ESC</kbd>
-                  </label>
+                    <Button unstyled type="button" className="command-close" aria-label={shellMessage(locale, "search.close")} onClick={() => {
+                        setCommandOpen(false)
+                        window.requestAnimationFrame(() => commandTrigger.current?.focus())
+                      }}><X aria-hidden="true" /></Button>
+                  </div>
                   <p id="command-search-status" className="sr-only" role="status" aria-live="polite">{query.trim() ? shellMessage(locale, "search.statusResults", { count: commandItems.length }) : shellMessage(locale, "search.statusPrompt")}</p>
                   <div ref={commandResults} id="command-search-results" className="command-results command-results-popover">
                     {commandItems.length > 0 && <h3>{shellMessage(locale, "search.resultsTitle")}</h3>}
-                    {commandItems.map((item) => { const Icon = item.icon; return <Button unstyled key={item.key} type="button" onKeyDown={onCommandResultKeyDown} onClick={() => navigate(item.key)}><span><Icon /></span><div><strong>{item.label}</strong><small>{groupForItem(item)?.label}</small></div>{item.status === "planned" && <em>{shellMessage(locale, "navigation.planned")}</em>}</Button> })}
+                    {commandItems.map((item) => { const Icon = item.icon; return <Button unstyled key={item.key} type="button" onKeyDown={onCommandResultKeyDown} onClick={() => navigate(item.key)}><span><Icon /></span><div><strong>{item.label}</strong><small>{item.hint ?? groupForItem(item)?.label}</small></div>{item.status === "planned" && <em>{shellMessage(locale, "navigation.planned")}</em>}</Button> })}
                     {!commandItems.length && <p>{shellMessage(locale, "search.empty")}</p>}
                   </div>
                 </div>
               )}
             </div>
+            <a className="workbench-link" href="/code/" title={shellMessage(locale, "workbench.open")}>
+              <Terminal aria-hidden="true" />
+              <span>{shellMessage(locale, "workbench.open")}</span>
+            </a>
             <div className="account-menu">
-              <Button unstyled ref={accountTrigger} className="account-trigger" type="button" aria-label={shellMessage(locale, "account.trigger")} aria-haspopup="menu" aria-controls="account-popover" aria-expanded={accountOpen} onClick={() => setAccountOpen((open) => !open)}><span>{displayName.slice(0, 1).toUpperCase()}</span><div><strong>{displayName}</strong><small>{roles}</small></div><ChevronDown /></Button>
+              <Button unstyled ref={accountTrigger} className="account-trigger" type="button" aria-label={shellMessage(locale, "account.trigger")} aria-haspopup="menu" aria-controls="account-popover" aria-expanded={accountOpen} onClick={() => setAccountOpen((open) => !open)}><span>{displayName.slice(0, 1).toUpperCase()}</span><div><strong>{displayName}</strong></div><ChevronDown /></Button>
               {accountOpen && <div ref={accountPopover} id="account-popover" className="account-popover" role="menu" aria-label={shellMessage(locale, "account.menu")}>
-                <div className="account-profile" role="presentation"><UserRound /><span><strong>{displayName}</strong><small>{session.user.email ?? roles}</small></span></div>
+                <div className="account-profile" role="presentation"><UserRound /><span><strong>{displayName}</strong>{session.user.email && <small>{session.user.email}</small>}<small>{roles}</small></span></div>
                 {accountSecurityAvailable && <Button unstyled type="button" role="menuitem" onClick={() => { setAccountOpen(false); navigate("identity/account-security") }}><ShieldCheck />{shellMessage(locale, "account.security")}</Button>}
                 <Button unstyled type="button" role="menuitem" onClick={openPasswordDialog}><KeyRound />{shellMessage(locale, "account.changePassword")}</Button>
                 <div className="account-language" role="presentation">
@@ -448,9 +618,7 @@ export function EnterpriseShell({
           session,
           navigate,
           items.some((item) => item.key === route),
-          sourceModules.routes.get(`/${route}`),
-          sourceModules.status,
-          sourceModules.retry,
+          sourceModules,
           locale,
           groups,
           displayName,
@@ -459,7 +627,7 @@ export function EnterpriseShell({
       </div>
 
       <nav className="mobile-taskbar" aria-label={shellMessage(locale, "navigation.mobile")}>
-        {mobileItems.map((item) => { const Icon = item.icon; return <a key={item.key} href={`#${item.key}`} aria-current={route === item.key ? "page" : undefined}><Icon /><span>{item.label}</span></a> })}
+        {mobileItems.map((item) => { const Icon = item.icon; return <a key={item.key} href={`#${item.key}`} onClick={() => setNavigationOpen(false)} title={item.hint} aria-current={route === item.key ? "page" : undefined}><Icon /><span>{item.label}</span></a> })}
         <Button unstyled type="button" aria-label={shellMessage(locale, "navigation.open")} aria-controls="primary-navigation" aria-expanded={navigationOpen} onClick={() => setNavigationOpen(true)}><Menu /><span>{shellMessage(locale, "navigation.all")}</span></Button>
       </nav>
 
@@ -472,14 +640,16 @@ export function EnterpriseShell({
           <header>
             <div>
               <p className="page-eyebrow">{shellMessage(locale, "password.eyebrow")}</p>
-              <h2>{shellMessage(locale, "password.dialogTitle")}</h2>
+              <span className="praxis-title">
+                <h2>{shellMessage(locale, "password.dialogTitle")}</h2>
+                <praxis-tip label={shellMessage(locale, "password.dialogTitle")} text={shellMessage(locale, "password.dialogDescription")} />
+              </span>
             </div>
             <Button variant="ghost" size="icon" aria-label={shellMessage(locale, "password.dialogClose")} onClick={() => setPasswordOpen(false)}>
               <X />
             </Button>
           </header>
           <form onSubmit={submitPasswordChange} className="password-dialog-form">
-            <p className="muted">{shellMessage(locale, "password.dialogDescription")}</p>
             {passwordError && <p className="error-banner" role="alert">{passwordError}</p>}
             <div className="form-field">
               <label htmlFor="shell-current-password">{shellMessage(locale, "password.dialogCurrent")}</label>
@@ -497,11 +667,15 @@ export function EnterpriseShell({
               </span>
             </div>
             <div className="form-field">
-              <label htmlFor="shell-new-password">{shellMessage(locale, "password.next")}</label>
+              <span className="praxis-title">
+                <label htmlFor="shell-new-password">{shellMessage(locale, "password.next")}</label>
+                <praxis-tip label={shellMessage(locale, "password.next")} text={shellMessage(locale, "password.requirementsDescription")} description-id="shell-new-password-help" />
+              </span>
               <span className="password-field">
                 <Input
                   id="shell-new-password"
                   autoComplete="new-password"
+                  aria-describedby="shell-new-password-help"
                   type={showNewPassword ? "text" : "password"}
                   value={newPassword}
                   onChange={(event) => setNewPassword(event.target.value)}
@@ -526,10 +700,6 @@ export function EnterpriseShell({
                 </Button>
               </span>
             </div>
-            <div className="password-guidance">
-              <strong>{shellMessage(locale, "password.requirementsTitle")}</strong>
-              <span>{shellMessage(locale, "password.requirementsDescription")}</span>
-            </div>
             <footer>
               <Button type="button" variant="outline" onClick={() => setPasswordOpen(false)}>
                 {shellMessage(locale, "password.dialogCancel")}
@@ -541,7 +711,7 @@ export function EnterpriseShell({
           </form>
         </AccessibleDialog>
       )}
-      {tenantOpen && <AccessibleDialog ariaLabel={shellMessage(locale, "tenant.title")} className="editor-dialog tenant-switch-dialog" onClose={() => setTenantOpen(false)}><header><div><p className="page-eyebrow">{shellMessage(locale, "tenant.eyebrow")}</p><h2>{shellMessage(locale, "tenant.title")}</h2></div><Button variant="ghost" size="icon" aria-label={shellMessage(locale, "tenant.close")} onClick={() => setTenantOpen(false)}><X /></Button></header><p className="muted">{shellMessage(locale, "tenant.description")}</p>{tenantError != null && <FailureNotice cause={tenantError} locale={locale} fallback={shellMessage(locale, "tenant.switchFailed")} />}<div className="tenant-membership-list">{tenantMemberships.map((membership) => { const active = membership.tenant_id === session.tenant_id; return <Button unstyled key={membership.tenant_id} type="button" disabled={active || Boolean(tenantSwitching)} aria-current={active ? "true" : undefined} onClick={() => void switchTenant(membership)}><span><Building2 /></span><div><strong>{membership.label}</strong><small>{tenantMembershipRoles(membership, locale)}</small></div>{active ? <Check /> : tenantSwitching === membership.tenant_id ? <span className="loading-dot" /> : <ChevronDown />}</Button> })}</div></AccessibleDialog>}
+      {tenantOpen && <AccessibleDialog ariaLabel={shellMessage(locale, "tenant.title")} className="editor-dialog tenant-switch-dialog" onClose={() => setTenantOpen(false)}><header><div><p className="page-eyebrow">{shellMessage(locale, "tenant.eyebrow")}</p><span className="praxis-title"><h2>{shellMessage(locale, "tenant.title")}</h2><praxis-tip label={shellMessage(locale, "tenant.title")} text={shellMessage(locale, "tenant.description")} /></span></div><Button variant="ghost" size="icon" aria-label={shellMessage(locale, "tenant.close")} onClick={() => setTenantOpen(false)}><X /></Button></header>{tenantError != null && <FailureNotice cause={tenantError} locale={locale} fallback={shellMessage(locale, "tenant.switchFailed")} />}<div className="tenant-membership-list">{tenantMemberships.map((membership) => { const active = membership.tenant_id === session.tenant_id; return <Button unstyled key={membership.tenant_id} type="button" disabled={active || Boolean(tenantSwitching)} aria-current={active ? "true" : undefined} onClick={() => void switchTenant(membership)}><span><Building2 /></span><div><strong>{membership.label}</strong><small>{tenantMembershipRoles(membership, locale)}</small></div>{active ? <Check /> : tenantSwitching === membership.tenant_id ? <span className="loading-dot" /> : <ChevronDown />}</Button> })}</div></AccessibleDialog>}
     </div>
   )
 }
@@ -551,38 +721,39 @@ function renderPage(
   session: IdentitySession,
   navigate: (key: string) => void,
   accessible: boolean,
-  sourceModule: AuthorizedModuleRoute | undefined,
-  moduleCatalogStatus: "loading" | "ready" | "failed",
-  retryModuleCatalog: () => void,
+  catalog: ReturnType<typeof useSourceModules>,
   locale: SupportedLocale,
   groups: NavigationGroup[],
   displayName: string,
   tenantLabel: string,
 ) {
-  if (route === "overview") return <OverviewPage groups={groups} onNavigate={navigate} locale={locale} displayName={displayName} organization={tenantLabel} catalogStatus={moduleCatalogStatus} retryCatalog={retryModuleCatalog} />
-  if (sourceModule) return <SourceModulePage module={sourceModule.module} route={sourceModule.route} session={session} locale={locale} />
-  if (!accessible && moduleCatalogStatus !== "ready") {
-    return <SourceModuleCatalogState locale={locale} failed={moduleCatalogStatus === "failed"} retry={retryModuleCatalog} />
+  if (route === "overview") return <OverviewPage groups={groups} onNavigate={navigate} locale={locale} displayName={displayName} organization={tenantLabel} catalogStatus={catalog.status} catalogReference={catalog.reference} retryCatalog={catalog.retry} />
+  const sourceModule = catalog.routes.get(`/${route}`)
+  if (sourceModule) return <SourceModulePage routes={catalog.routes} module={sourceModule.module} route={sourceModule.route} session={session} locale={locale} />
+  if (!accessible && catalog.status !== "ready") {
+    return <SourceModuleCatalogState locale={locale} reference={catalog.reference} retry={catalog.retry} />
   }
-  if (!accessible) return <AccessDeniedPage locale={locale} />
-  return <AccessDeniedPage locale={locale} />
+  return <AccessDeniedPage locale={locale} onReturn={() => navigate("overview")} />
 }
 
-function roleLabel(role: string, locale: SupportedLocale) {
+function roleLabel(role: string, locale: SupportedLocale, label?: string) {
   const known: Record<string, Parameters<typeof shellMessage>[1]> = {
     administrator: "role.administrator",
+    praxis_developer: "role.developer",
+    praxis_tenant_administrator: "role.tenantAdmin",
+    organization_administrator: "role.orgAdmin",
     console_administrator: "role.administrator",
     engineer: "role.engineer",
     support: "role.support",
     sales: "role.sales",
     executive: "role.executive",
   }
-  return known[role] ? shellMessage(locale, known[role]) : role
+  return Object.hasOwn(known, role) ? shellMessage(locale, known[role]) : label?.trim() || role
 }
 
 function roleSummary(session: IdentitySession, locale: SupportedLocale) {
   const labels = (session.roles ?? [])
-    .map((role) => role.label?.trim() || roleLabel(role.key, locale))
+    .map((role) => roleLabel(role.key, locale, role.label))
     .filter((label, index, values) => label && values.indexOf(label) === index)
   return labels.length ? labels.join(locale === "en-US" ? ", " : "、") : roleLabel(session.default_role, locale)
 }
