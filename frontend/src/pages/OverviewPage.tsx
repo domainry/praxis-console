@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react"
 import { ArrowUpRight, BriefcaseBusiness, Building2, Code2, Gauge, Layers3, ShieldCheck } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -32,12 +33,77 @@ export function OverviewPage({
     .filter((group) => group.items.length > 0)
 
   const authorizedKeys = new Set(managementGroups.flatMap((g) => g.items.map((item) => item.key)))
+  const [liveCounts, setLiveCounts] = useState<{
+    pendingPluginRequests?: number | "error"
+    failedPluginPackages?: number | "error"
+    pendingTopups?: number | "error"
+  }>({})
+
+  const hasPluginsAccess = authorizedKeys.has("plugins-management")
+  const hasUsageAccess = authorizedKeys.has("organization-usage") || authorizedKeys.has("usage-policies")
+
+  useEffect(() => {
+    if (catalogStatus !== "ready" || typeof fetch !== "function") return
+    const controller = new AbortController()
+    const fetchCount = async (url: string, extractor: (data: Record<string, unknown>) => number): Promise<number | "error"> => {
+      try {
+        const res = await fetch(url, { credentials: "include", headers: { Accept: "application/json" }, signal: controller.signal })
+        if (!res.ok) return "error"
+        const data = (await res.json()) as Record<string, unknown>
+        return extractor(data)
+      } catch {
+        return "error"
+      }
+    }
+
+    if (hasPluginsAccess) {
+      void fetchCount("/api/plugins-management/v1/requests?status=pending&page=1&page_size=1", (d) =>
+        typeof d.total === "number" ? d.total : Array.isArray(d.items) ? d.items.length : 0,
+      ).then((v) => {
+        if (!controller.signal.aborted) setLiveCounts((prev) => ({ ...prev, pendingPluginRequests: v }))
+      })
+      void fetchCount("/api/plugins-management/v1/packages", (d) => {
+        const items = Array.isArray(d.items) ? d.items : []
+        return items.filter((item) => (item as Record<string, unknown>).status === "analysis_failed").length
+      }).then((v) => {
+        if (!controller.signal.aborted) setLiveCounts((prev) => ({ ...prev, failedPluginPackages: v }))
+      })
+    }
+    if (hasUsageAccess) {
+      void fetchCount("/api/usage-management/v1/topup-requests?status=pending&page=1&page_size=1", (d) =>
+        typeof d.total === "number" ? d.total : Array.isArray(d.items) ? d.items.length : 0,
+      ).then((v) => {
+        if (!controller.signal.aborted) setLiveCounts((prev) => ({ ...prev, pendingTopups: v }))
+      })
+    }
+    return () => controller.abort()
+  }, [catalogStatus, hasPluginsAccess, hasUsageAccess])
+
+  const formatMetricSummary = (pending?: number | "error", failed?: number | "error", fallback = ""): string => {
+    if (pending === undefined && failed === undefined) return fallback
+    if (pending === "error" || failed === "error") {
+      return locale === "zh-CN" ? "实时统计暂不可用，点击进入核查" : "Live metrics unavailable — click to inspect"
+    }
+    if (failed !== undefined) {
+      return locale === "zh-CN"
+        ? `待审接入 ${pending ?? 0} 项 · 安全分析失败 ${failed} 项`
+        : `${pending ?? 0} pending requests · ${failed} failed analyses`
+    }
+    return locale === "zh-CN"
+      ? `待审追加额度 ${pending ?? 0} 项`
+      : `${pending ?? 0} pending quota top-ups`
+  }
+
   const actionShortcuts = [
     {
       key: "plugins-management",
-      visible: authorizedKeys.has("plugins-management"),
+      visible: hasPluginsAccess,
       title: locale === "zh-CN" ? "插件待审批与治理" : locale === "ja-JP" ? "プラグイン承認待ち" : "Plugin Approvals & Governance",
-      desc: locale === "zh-CN" ? "查看待审接入申请、安全分析失败项与已发布插件" : locale === "ja-JP" ? "承認待ち申請・分析エラー・公開済みを確認" : "Review pending requests, failed analyses, and published plugins",
+      desc: formatMetricSummary(
+        liveCounts.pendingPluginRequests,
+        liveCounts.failedPluginPackages,
+        locale === "zh-CN" ? "查看待审接入申请、安全分析失败项与已发布插件" : "Review pending requests, failed analyses, and published plugins",
+      ),
     },
     {
       key: "model-routes",
@@ -48,10 +114,14 @@ export function OverviewPage({
     },
     {
       key: "organization-usage",
-      visible: authorizedKeys.has("organization-usage") || authorizedKeys.has("usage-policies"),
+      visible: hasUsageAccess,
       target: authorizedKeys.has("organization-usage") ? "organization-usage" : "usage-policies",
       title: locale === "zh-CN" ? "用量趋势与额度风险" : locale === "ja-JP" ? "使用量とクォータリスク" : "Usage Trends & Quota Risk",
-      desc: locale === "zh-CN" ? "查看企业/组织共享预算消耗、个人额度与追加申请" : locale === "ja-JP" ? "企業・組織予算と個人クォータを確認" : "Monitor shared budgets, member quotas, and top-up approvals",
+      desc: formatMetricSummary(
+        liveCounts.pendingTopups,
+        undefined,
+        locale === "zh-CN" ? "查看企业/组织共享预算消耗、个人额度与追加申请" : "Monitor shared budgets, member quotas, and top-up approvals",
+      ),
     },
     {
       key: "guard-findings",
