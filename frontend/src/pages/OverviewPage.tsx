@@ -62,7 +62,7 @@ export function OverviewPage({
       ).then((v) => {
         if (!controller.signal.aborted) setLiveCounts((prev) => ({ ...prev, pendingPluginRequests: v }))
       })
-      void fetchCount("/api/plugins-management/v1/packages", (d) => {
+      void fetchCount("/api/plugins-management/v1/packages/versions", (d) => {
         const items = Array.isArray(d.items) ? d.items : []
         return items.filter((item) => (item as Record<string, unknown>).status === "analysis_failed").length
       }).then((v) => {
