@@ -8,6 +8,33 @@
   scroll-padding-block: 44px 8px;
 }
 
+.source-module-mount :is([data-praxis-records], .pi-table-region, .pi-table-wrap, .pc-table-boundary, .pm-table-shell, .pm-table-wrap, .ps-table-wrap, .pu-table-wrap, .pu-table-boundary, .pg-table-wrap):has(table > thead)::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.source-module-mount :is([data-praxis-records], .pi-table-region, .pi-table-wrap, .pc-table-boundary, .pm-table-shell, .pm-table-wrap, .ps-table-wrap, .pu-table-wrap, .pu-table-boundary, .pg-table-wrap):has(table > thead)::-webkit-scrollbar-track:vertical {
+  margin-top: 41px;
+  background: transparent;
+}
+
+.source-module-mount :is([data-praxis-records], .pi-table-region, .pi-table-wrap, .pc-table-boundary, .pm-table-shell, .pm-table-wrap, .ps-table-wrap, .pu-table-wrap, .pu-table-boundary, .pg-table-wrap):has(table > thead)::-webkit-scrollbar-track:horizontal {
+  background: transparent;
+}
+
+.source-module-mount :is([data-praxis-records], .pi-table-region, .pi-table-wrap, .pc-table-boundary, .pm-table-shell, .pm-table-wrap, .ps-table-wrap, .pu-table-wrap, .pu-table-boundary, .pg-table-wrap):has(table > thead)::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.45);
+  border-radius: 999px;
+}
+
+.source-module-mount :is([data-praxis-records], .pi-table-region, .pi-table-wrap, .pc-table-boundary, .pm-table-shell, .pm-table-wrap, .ps-table-wrap, .pu-table-wrap, .pu-table-boundary, .pg-table-wrap):has(table > thead)::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.72);
+}
+
+.source-module-mount :is([data-praxis-records], .pi-table-region, .pi-table-wrap, .pc-table-boundary, .pm-table-shell, .pm-table-wrap, .ps-table-wrap, .pu-table-wrap, .pu-table-boundary, .pg-table-wrap):has(table > thead)::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
 .source-module-mount [data-praxis-records] {
   max-height: max(360px, calc(100dvh - 360px));
 }
@@ -25,10 +52,10 @@
   border-spacing: 0 !important;
 }
 
-.source-module-mount table th {
-  position: sticky;
-  z-index: 2;
-  top: 0;
+.source-module-mount table thead th {
+  position: sticky !important;
+  z-index: 4;
+  top: 0 !important;
   background: var(--praxis-subtle, #f8fafc);
   white-space: nowrap !important;
 }
@@ -47,7 +74,7 @@
 }
 
 .source-module-mount table thead th:first-child {
-  z-index: 5 !important;
+  z-index: 6 !important;
   background: var(--praxis-subtle, #f8fafc);
 }
 
@@ -69,7 +96,7 @@
 }
 
 .source-module-mount table:has(tbody td:last-child :is(button, a, [role="button"])) thead th:last-child {
-  z-index: 5 !important;
+  z-index: 6 !important;
   background: var(--praxis-subtle, #f8fafc);
 }
 
