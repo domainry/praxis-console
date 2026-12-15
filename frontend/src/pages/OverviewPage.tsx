@@ -31,6 +31,37 @@ export function OverviewPage({
     .map((group) => ({ ...group, items: group.items.filter((item) => item.key !== "overview") }))
     .filter((group) => group.items.length > 0)
 
+  const authorizedKeys = new Set(managementGroups.flatMap((g) => g.items.map((item) => item.key)))
+  const actionShortcuts = [
+    {
+      key: "plugins-management",
+      visible: authorizedKeys.has("plugins-management"),
+      title: locale === "zh-CN" ? "插件待审批与治理" : locale === "ja-JP" ? "プラグイン承認待ち" : "Plugin Approvals & Governance",
+      desc: locale === "zh-CN" ? "查看待审接入申请、安全分析失败项与已发布插件" : locale === "ja-JP" ? "承認待ち申請・分析エラー・公開済みを確認" : "Review pending requests, failed analyses, and published plugins",
+    },
+    {
+      key: "model-routes",
+      visible: authorizedKeys.has("model-routes") || authorizedKeys.has("model-connections"),
+      target: authorizedKeys.has("model-routes") ? "model-routes" : "model-connections",
+      title: locale === "zh-CN" ? "模型路由与连接健康" : locale === "ja-JP" ? "モデルルート・接続状態" : "Model Routes & Connections",
+      desc: locale === "zh-CN" ? "核查上游连通性探测、容灾降级链与失效连接" : locale === "ja-JP" ? "疎通確認・フェイルオーバー・失効接続を確認" : "Inspect upstream connectivity probes, failover chains, and revoked connections",
+    },
+    {
+      key: "organization-usage",
+      visible: authorizedKeys.has("organization-usage") || authorizedKeys.has("usage-policies"),
+      target: authorizedKeys.has("organization-usage") ? "organization-usage" : "usage-policies",
+      title: locale === "zh-CN" ? "用量趋势与额度风险" : locale === "ja-JP" ? "使用量とクォータリスク" : "Usage Trends & Quota Risk",
+      desc: locale === "zh-CN" ? "查看企业/组织共享预算消耗、个人额度与追加申请" : locale === "ja-JP" ? "企業・組織予算と個人クォータを確認" : "Monitor shared budgets, member quotas, and top-up approvals",
+    },
+    {
+      key: "guard-findings",
+      visible: authorizedKeys.has("guard-findings") || authorizedKeys.has("monitoring-incidents"),
+      target: authorizedKeys.has("guard-findings") ? "guard-findings" : "monitoring-incidents",
+      title: locale === "zh-CN" ? "安全复核与运行告警" : locale === "ja-JP" ? "セキュリティ確認とアラート" : "Security Reviews & Alerts",
+      desc: locale === "zh-CN" ? "处理待复核安全事件与服务异常告警" : locale === "ja-JP" ? "未確認のセキュリティイベントとアラートを対応" : "Triage pending security findings and service incidents",
+    },
+  ].filter((item) => item.visible)
+
   return (
     <div className="workspace-page overview-page">
       <header className="page-heading overview-heading">
@@ -39,6 +70,34 @@ export function OverviewPage({
           <p>{shellMessage(locale, "overview.description", { organization })}</p>
         </div>
       </header>
+
+      {catalogStatus === "ready" && actionShortcuts.length > 0 && (
+        <section className="overview-section" aria-label={locale === "zh-CN" ? "待办与风险概览" : "Actionable Risks & Tasks"}>
+          <div className="management-directory">
+            <section className="management-group" data-group="overview-risks">
+              <header>
+                <ShieldCheck aria-hidden="true" />
+                <h3>{locale === "zh-CN" ? "待办与风险入口" : locale === "ja-JP" ? "対応待ち・リスク概要" : "Actionable Tasks & Risks"}</h3>
+              </header>
+              <div>
+                {actionShortcuts.map((card) => (
+                  <Button
+                    unstyled
+                    type="button"
+                    className="management-link"
+                    key={card.key}
+                    onClick={() => onNavigate(card.target ?? card.key)}
+                  >
+                    <Gauge aria-hidden="true" />
+                    <span><strong>{card.title}</strong><small>{card.desc}</small></span>
+                    <ArrowUpRight aria-hidden="true" />
+                  </Button>
+                ))}
+              </div>
+            </section>
+          </div>
+        </section>
+      )}
 
       <section className="overview-section" aria-labelledby="management-areas-title">
         <h2 id="management-areas-title" className="sr-only">{shellMessage(locale, "overview.sectionTitle")}</h2>
