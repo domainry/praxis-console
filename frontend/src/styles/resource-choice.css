@@ -138,33 +138,50 @@ praxis-choice {
   align-items: center;
   justify-content: space-between;
   cursor: pointer;
-  padding: 6px 10px;
+  padding: 5px 10px;
   gap: 8px;
   border-radius: 6px;
-  min-height: 30px;
+  min-height: 32px;
   box-sizing: border-box;
   transition: background-color 100ms ease, color 100ms ease;
 }
 
 .pr-choice-popup [role=option] > .pr-choice-option-main {
   display: flex;
-  align-items: baseline;
-  gap: 6px;
+  align-items: center;
+  gap: 4px;
   min-width: 0;
   flex: 1;
   overflow: hidden;
 }
 
-.pr-choice-branch {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
+.pr-choice-switcher {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
   flex: none;
-  border-left: 1.5px solid var(--praxis-line);
-  border-bottom: 1.5px solid var(--praxis-line);
-  border-bottom-left-radius: 2px;
-  transform: translateY(-2px);
-  margin-right: 1px;
+  border-radius: 4px;
+  color: var(--praxis-secondary);
+  transition: background-color 100ms ease, color 100ms ease;
+}
+
+.pr-choice-switcher:not(.pr-choice-switcher--leaf):hover {
+  background: rgba(15, 23, 42, 0.08);
+  color: var(--praxis-ink);
+}
+
+.pr-choice-switcher svg {
+  transition: transform 140ms ease;
+}
+
+.pr-choice-switcher[data-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+.pr-choice-switcher--leaf {
+  pointer-events: none;
 }
 
 .pr-choice-popup [role=option] > svg {
@@ -183,25 +200,30 @@ praxis-choice {
 
 .pr-choice-popup [role=option] strong {
   display: block;
-  flex-shrink: 0;
-  max-width: 62%;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
-  line-height: 18px;
-  font-weight: 500;
+  font-size: 13.5px;
+  line-height: 20px;
+  font-weight: 400;
   color: inherit;
 }
 
+.pr-choice-popup [role=option][data-tree="true"] strong {
+  flex: 1;
+}
+
 .pr-choice-popup [role=option][aria-selected=true] strong {
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .pr-choice-popup [role=option] small {
   display: block;
-  min-width: 0;
-  flex: 1;
+  margin-left: auto;
+  padding-left: 8px;
+  max-width: 45%;
+  flex-shrink: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

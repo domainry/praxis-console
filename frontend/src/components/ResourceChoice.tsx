@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createRoot, type Root } from "react-dom/client"
-import { Check, ChevronDown, LoaderCircle, X } from "lucide-react"
+import { Check, ChevronDown, ChevronRight, LoaderCircle, X } from "lucide-react"
 import { shellMessage } from "@/locales"
 import type { Choice, ChoiceSource, SupportedLocale } from "@/modules/contracts"
 import "../styles/resource-choice.css"
@@ -64,6 +64,7 @@ export function ChoiceInput({ config, locale, help }: { config: Config; locale: 
   const [query, setQuery] = useState("")
   const [active, setActive] = useState(0)
   const [limit, setLimit] = useState(batch)
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
   const listId = useId()
   const input = useRef<HTMLInputElement>(null)
   const popup = useRef<HTMLDivElement>(null)
@@ -72,13 +73,48 @@ export function ChoiceInput({ config, locale, help }: { config: Config; locale: 
   loader.current = load
   const items = options ?? remote
   const selected = items.find(option => option.value === value)
+  const isTree = useMemo(() => items.some(option => option.meta?.depth !== undefined), [items])
+  const treeMeta = useMemo(() => {
+    const hasChildren = new Set<string>()
+    const ancestors = new Map<string, string[]>()
+    if (!isTree) return { hasChildren, ancestors }
+    const stack: Array<{ value: string; depth: number }> = []
+    for (const option of items) {
+      const depth = Math.max(0, Number(option.meta?.depth ?? 0))
+      while (stack.length > 0 && stack[stack.length - 1]!.depth >= depth) stack.pop()
+      if (stack.length > 0) hasChildren.add(stack[stack.length - 1]!.value)
+      ancestors.set(option.value, stack.map(entry => entry.value))
+      stack.push({ value: option.value, depth })
+    }
+    return { hasChildren, ancestors }
+  }, [isTree, items])
   const matches = useMemo(() => {
-    const words = query.trim().toLowerCase().split(/\s+/)
-    return !query.trim() ? items : items.filter(option => {
+    const trimmed = query.trim()
+    if (!trimmed) {
+      if (!isTree || collapsed.size === 0) return items
+      return items.filter(option => !(treeMeta.ancestors.get(option.value) ?? []).some(id => collapsed.has(id)))
+    }
+    const words = trimmed.toLowerCase().split(/\s+/)
+    const direct = new Set<string>()
+    for (const option of items) {
       const text = [option.label, option.value, option.detail].join(" ").toLowerCase()
-      return words.every(word => text.includes(word))
+      if (words.every(word => text.includes(word))) direct.add(option.value)
+    }
+    if (!isTree) return items.filter(option => direct.has(option.value))
+    const visible = new Set<string>(direct)
+    for (const id of direct) {
+      for (const ancestor of treeMeta.ancestors.get(id) ?? []) visible.add(ancestor)
+    }
+    return items.filter(option => visible.has(option.value))
+  }, [collapsed, isTree, items, query, treeMeta])
+  const toggleCollapse = (id: string) => {
+    setCollapsed(current => {
+      const next = new Set(current)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
     })
-  }, [items, query])
+  }
   const index = Math.min(active, matches.length - 1)
   const available = !loading && !failed
   const action = (key: Parameters<typeof shellMessage>[1]) => shellMessage(locale, key)
@@ -121,7 +157,7 @@ export function ChoiceInput({ config, locale, help }: { config: Config; locale: 
     const place = () => {
       const box = target.getBoundingClientRect()
       const viewport = window.visualViewport
-      const width = Math.min(window.innerWidth - 20, Math.min(340, Math.max(220, box.width)))
+      const width = Math.min(window.innerWidth - 20, Math.max(220, box.width))
       const top = viewport?.offsetTop ?? 0
       const below = top + (viewport?.height ?? window.innerHeight) - box.bottom
       const above = box.top - top
@@ -129,7 +165,7 @@ export function ChoiceInput({ config, locale, help }: { config: Config; locale: 
       Object.assign(panel.style, {
         width: width + "px", left: Math.max(10, Math.min(box.left, window.innerWidth - width - 10)) + "px",
         top: (up ? box.top - 4 : box.bottom + 4) + "px", transform: up ? "translateY(-100%)" : "none",
-        maxHeight: Math.max(75, Math.min(260, (up ? above : below) - 14)) + "px",
+        maxHeight: Math.max(75, Math.min(280, (up ? above : below) - 14)) + "px",
       })
     }
     panel.showPopover?.()
@@ -205,16 +241,28 @@ export function ChoiceInput({ config, locale, help }: { config: Config; locale: 
         if (limit < matches.length && el.scrollHeight - el.scrollTop - el.clientHeight < 50) setLimit(limit + batch)
       }}>
         {available && matches.slice(0, limit).map((item, i) => {
-          const depth = Math.min(5, Number(item.meta?.depth ?? 0))
+          const depth = isTree ? Math.min(5, Math.max(0, Number(item.meta?.depth ?? 0))) : 0
+          const hasKids = isTree && treeMeta.hasChildren.has(item.value)
+          const isExpanded = !collapsed.has(item.value) || Boolean(query.trim())
           return <div key={item.value} role="option" id={listId + "-" + i} aria-selected={item.value === value} data-active={i === index}
-            data-depth={depth > 0 ? depth : undefined}
-            title={item.detail ? `${item.label} — ${item.detail}` : item.label}
-            style={{ paddingInlineStart: 10 + depth * 12 }}
+            data-tree={isTree ? "true" : undefined}
+            title={item.detail ? `${item.label} (${item.detail})` : item.label}
+            style={isTree ? { paddingInlineStart: 8 + depth * 18 } : undefined}
             onClick={() => choose(item)}>
             <div className="pr-choice-option-main">
-              {depth > 0 && <span className="pr-choice-branch" aria-hidden />}
+              {isTree && (hasKids ? (
+                <span
+                  role="presentation"
+                  className="pr-choice-switcher"
+                  data-expanded={isExpanded ? "true" : "false"}
+                  onMouseDown={event => { event.preventDefault(); event.stopPropagation() }}
+                  onClick={event => { event.stopPropagation(); toggleCollapse(item.value) }}
+                >
+                  <ChevronRight size={13} aria-hidden />
+                </span>
+              ) : <span className="pr-choice-switcher pr-choice-switcher--leaf" aria-hidden />)}
               <strong>{item.label}</strong>
-              {item.detail && <small>{item.detail}</small>}
+              {!isTree && item.detail && <small>{item.detail}</small>}
             </div>
             {item.value === value && <Check size={14} aria-hidden />}
           </div>
