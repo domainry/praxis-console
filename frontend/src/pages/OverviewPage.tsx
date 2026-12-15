@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { ArrowUpRight, BriefcaseBusiness, Building2, Code2, Gauge, Layers3, ShieldCheck } from "lucide-react"
+import { ArrowUpRight, BriefcaseBusiness, Building2, Code2, Gauge, Layers3, ShieldCheck, Sparkles } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { SurfaceState } from "@/components/SurfaceState"
@@ -132,14 +132,42 @@ export function OverviewPage({
     },
   ].filter((item) => item.visible)
 
+  const onboardingSteps = [
+    { key: "model-connections", visible: authorizedKeys.has("model-connections") || authorizedKeys.has("model-routes"), target: authorizedKeys.has("model-connections") ? "model-connections" : "model-routes", title: locale === "zh-CN" ? "1. 接入模型供应商" : "1. Connect Model Provider", desc: locale === "zh-CN" ? "一步粘贴 API Key，自动托管密钥并配置路由" : "Paste API key to auto-provision secret and routes" },
+    { key: "code-repositories", visible: authorizedKeys.has("code-repositories"), target: "code-repositories", title: locale === "zh-CN" ? "2. 一键连接代码仓库" : "2. Connect Git Repositories", desc: locale === "zh-CN" ? "粘贴 PAT 自动拉取仓库列表并批量绑定" : "Auto-discover GitHub/GitLab/Gitea repos and bind" },
+    { key: "guard-policies", visible: authorizedKeys.has("guard-policies"), target: "guard-policies", title: locale === "zh-CN" ? "3. 配置安全护栏" : "3. Configure Safety Guardrails", desc: locale === "zh-CN" ? "启用密钥防泄露、PII 脱敏与风险拦截规则" : "Enable leak prevention and risk policies" },
+    { key: "members", visible: authorizedKeys.has("members"), target: "members", title: locale === "zh-CN" ? "4. 批量导入企业成员" : "4. Invite & Import Members", desc: locale === "zh-CN" ? "支持 CSV 批量导入成员并配置 SSO 单点登录" : "Batch import via CSV or configure enterprise SSO" },
+  ].filter((step) => step.visible)
+
   return (
     <div className="workspace-page overview-page">
       <header className="page-heading overview-heading">
-        <div>
+        <div className="praxis-title">
           <h1>{shellMessage(locale, "overview.title", { name: displayName })}</h1>
-          <p>{shellMessage(locale, "overview.description", { organization })}</p>
+          <praxis-tip label={shellMessage(locale, "overview.title", { name: displayName })} text={shellMessage(locale, "overview.description", { organization })} />
         </div>
       </header>
+
+      {catalogStatus === "ready" && onboardingSteps.length > 0 && (
+        <section className="overview-section" aria-label={locale === "zh-CN" ? "企业快速接入引导" : "Quick Setup Guide"}>
+          <div className="management-directory">
+            <section className="management-group" data-group="overview-onboarding">
+              <header>
+                <Sparkles aria-hidden="true" />
+                <h3>{locale === "zh-CN" ? "快速接入向导" : locale === "ja-JP" ? "クイックセットアップ" : "Quick Setup Guide"}</h3>
+              </header>
+              <div>
+                {onboardingSteps.map((step) => (
+                  <Button unstyled type="button" className="management-link" key={step.key} onClick={() => onNavigate(step.target)}>
+                    <ArrowUpRight aria-hidden="true" />
+                    <span><strong>{step.title}</strong><small>{step.desc}</small></span>
+                  </Button>
+                ))}
+              </div>
+            </section>
+          </div>
+        </section>
+      )}
 
       {catalogStatus === "ready" && actionShortcuts.length > 0 && (
         <section className="overview-section" aria-label={locale === "zh-CN" ? "待办与风险概览" : "Actionable Risks & Tasks"}>

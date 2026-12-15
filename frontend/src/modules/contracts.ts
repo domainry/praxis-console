@@ -55,12 +55,25 @@ export type Choice = { value: string; label: string; detail?: string; parent?: s
 export type ChoiceSource = (signal: AbortSignal, parent?: string) => Promise<Choice[]>
 export type ChoiceReader = Pick<SourceModuleHost, "locale" | "request" | "hasCapability"> & { userId: string }
 
+export type ProvisionSecretGrantInput = {
+  name: string
+  kind: "provider_api_key" | "bearer_token" | "generic_credential"
+  secretValue: string
+  purpose: "native_model_provider" | "git_repository"
+  connectionKey: string
+  connectionRevision?: string
+  routeKey?: string
+  routeRevision?: string
+  expiresInSeconds?: number
+}
+
 export type SourceModuleHost = {
   choices?: Partial<Record<string, ChoiceSource>>
   locale: SupportedLocale
   hasCapability(capability: string): boolean
   request(input: SourceModuleBrokerRequest): Promise<Response>
   requestActionAssurance(): Promise<string>
+  provisionSecretGrant?(input: ProvisionSecretGrantInput): Promise<{ secretId: string; grantId: string }>
 }
 
 export type MountedSourceModule = { unmount(): void }

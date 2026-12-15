@@ -90,10 +90,80 @@ export function SourceModulePage({ module, route, routes, session, locale }: {
     }).then((registration) => {
       if (!active || !container.current) return
       mounting = true
+      const secretRoute = routes.get("/secrets/tenant")
+      const provisionSecretGrant = secretRoute && capabilities.has("secret.tenant.manage")
+        ? async (input: {
+          name: string
+          kind: "provider_api_key" | "bearer_token" | "generic_credential"
+          secretValue: string
+          purpose: "native_model_provider" | "git_repository"
+          connectionKey: string
+          connectionRevision?: string
+          routeKey?: string
+          routeRevision?: string
+          expiresInSeconds?: number
+        }) => {
+          const toBase64 = (value: string) => {
+            const bytes = new TextEncoder().encode(value)
+            let bin = ""
+            bytes.forEach((b) => { bin += String.fromCharCode(b) })
+            return btoa(bin)
+          }
+          const idem = (prefix: string) => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+          const createRes = await sourceModuleRequest(session, secretRoute.module, {
+            audience: "praxis-secret",
+            path: "/api/secret-management/v1/tenant/secrets",
+            init: {
+              method: "POST",
+              headers: {
+                Accept: "application/json",
+                "Content-Type": "application/json",
+                "Idempotency-Key": idem("auto-secret"),
+              },
+              body: JSON.stringify({
+                name: input.name.slice(0, 160),
+                kind: input.kind,
+                secret_value: toBase64(input.secretValue),
+              }),
+            },
+          }, lifetime.signal)
+          const createdBody = await createRes.json().catch(() => ({})) as { secret_id?: string; error?: string }
+          if (!createRes.ok || !createdBody.secret_id) {
+            throw new Error(createdBody.error || `secret_create_failed_${createRes.status}`)
+          }
+          const secretId = createdBody.secret_id
+          const grantRes = await sourceModuleRequest(session, secretRoute.module, {
+            audience: "praxis-secret",
+            path: `/api/secret-management/v1/tenant/secrets/${encodeURIComponent(secretId)}/use-grants`,
+            init: {
+              method: "POST",
+              headers: {
+                Accept: "application/json",
+                "Content-Type": "application/json",
+                "Idempotency-Key": idem("auto-grant"),
+              },
+              body: JSON.stringify({
+                route_key: input.routeKey || input.connectionKey,
+                route_revision: input.routeRevision || "v1",
+                connection_key: input.connectionKey,
+                connection_revision: input.connectionRevision || "v1",
+                purpose: input.purpose,
+                expires_in_seconds: Math.min(86400, Math.max(60, input.expiresInSeconds ?? 86400)),
+              }),
+            },
+          }, lifetime.signal)
+          const grantBody = await grantRes.json().catch(() => ({})) as { grant_id?: string; error?: string }
+          if (!grantRes.ok || !grantBody.grant_id) {
+            throw new Error(grantBody.error || `grant_issue_failed_${grantRes.status}`)
+          }
+          return { secretId, grantId: grantBody.grant_id }
+        }
+        : undefined
       const host: SourceModuleHost = Object.freeze({
         locale,
         choices: choiceDirectory(session, locale, route.path, routes, capabilities, lifetime.signal),
         hasCapability: (candidate: string) => capabilities.has(candidate),
+        provisionSecretGrant,
         request: async (input) => {
           const path = input.path.split("?")[0]
           const report = (key: Parameters<typeof shellMessage>[1], status?: number, requestID?: string, auth = false) => {
