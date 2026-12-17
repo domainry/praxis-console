@@ -21,6 +21,14 @@
   --praxis-ring: 0 0 0 3px rgb(37 84 206 / 14%);
 }
 
+/* Keep desktop page actions close to the list without changing section or dialog headers. */
+@media (min-width: 1024px) {
+  .overview-heading,
+  .source-module-mount > :is(main, section, div) > :is(.pi-page-header, .pc-page__header, .pm-page-header, .ps-page-header, .pu-page-header, .pg-page-header) {
+    margin-bottom: 10px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   :where(.enterprise-shell, .login-page, [role="dialog"], [role="alertdialog"]) * {
     transition-duration: 0s !important;

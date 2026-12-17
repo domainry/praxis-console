@@ -113,3 +113,51 @@
     max-height: none;
   }
 }
+
+/* Keep space for records and the adjacent inspector even with zero or one row.
+   Grow the scroll region, never the table or its rows. */
+@media (min-width: 900px) {
+  :root {
+    --praxis-list-min-height: clamp(420px, 66dvh, 800px);
+  }
+
+  .pg-admin > .pg-directory {
+    min-height: var(--praxis-list-min-height);
+  }
+
+  .wf > .wf-panel:not(.wf-triggers),
+  .wf-results > .wf-panel:first-child,
+  .source-module-mount :is(
+    [data-product-list-primary], .pi-workspace:not(.pi-org-tree),
+    .pc-workspace, .pc-policy-workspace, .ps-workspace, .pu-workspace,
+    .pm-page > .pm-workspace, .pg-root > .pg-workspace:has(> .pg-toolbar),
+    .pm-evidence-section > .pm-results, .pg-admin > .pg-card:has(.pg-list)
+  ):not([hidden], [role="dialog"] *, .praxis-inspector-pane *) {
+    box-sizing: border-box;
+    min-height: var(--praxis-list-min-height);
+    display: flex;
+    flex-direction: column;
+  }
+
+  .source-module-mount :is(
+    .pi-workspace, .pc-workspace, .pc-policy-workspace, .ps-workspace,
+    .pu-workspace, .pm-page > .pm-workspace, .pg-root > .pg-workspace:has(> .pg-toolbar),
+    .pm-evidence-section > .pm-results
+  ) > :is([data-praxis-records], .pi-table-region, .pc-table-boundary, .pg-state) {
+    flex-grow: 1;
+  }
+
+  .wf-panel > .wf-empty { flex: 1; }
+  .wf-panel > footer,
+  .source-module-mount :is(.pi-pagination, .pc-pagination, .ps-pagination, .pu-pagination, .pm-pagination, .pg-pagination) {
+    margin-top: auto;
+  }
+}
+
+@media (min-width: 1024px) {
+  .wf-results > .wf-detail {
+    min-height: min(var(--praxis-list-min-height), calc(100dvh - 132px));
+  }
+}
+
+.source-module-mount [data-inspector-anchor] { scroll-margin-top: 72px; }

@@ -11,6 +11,7 @@ interface Config {
   onPick(value: string, item?: Choice): void
   inputId?: string
   emptyText?: string
+  clearable?: boolean
   displayValue?: string
   placeholder?: string
   options?: Choice[]
@@ -229,9 +230,9 @@ export function ChoiceInput({ config, locale, help }: { config: Config; locale: 
           else if (available && matches[index]) choose(matches[index])
           else if (custom) setOpen(false)
         } else if (event.key === "Tab") setOpen(false)
-        else if (!open && (event.key === "Delete" || event.key === "Backspace") && !custom) choose()
+        else if (!open && (event.key === "Delete" || event.key === "Backspace") && !custom && config.clearable !== false) choose()
       }} />
-    {value && !disabled && <button type="button" className="pr-choice-clear" aria-label={action("choice.clear") + " " + label}
+    {value && !disabled && config.clearable !== false && <button type="button" className="pr-choice-clear" aria-label={action("choice.clear") + " " + label}
       onMouseDown={e => e.preventDefault()} onClick={() => choose()}><X size={14} /></button>}
     <ChevronDown size={16} className="pr-choice-caret" aria-hidden />
     {open && <div className="pr-choice-popup" popover="manual" ref={popup} onMouseDown={event => event.preventDefault()}

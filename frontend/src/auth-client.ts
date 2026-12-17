@@ -142,7 +142,7 @@ function currentCSRFToken(): string {
   return readCSRFCookie() || cachedCSRFToken
 }
 
-async function identityPayload(path: string, init: RequestInit): Promise<unknown> {
+async function identityPayload(path: string, init: RequestInit, canRetry = true): Promise<unknown> {
   const csrf = currentCSRFToken()
   const response = await fetch(`${API_ORIGIN}/api/auth/${path}`, {
     ...init,
@@ -159,6 +159,9 @@ async function identityPayload(path: string, init: RequestInit): Promise<unknown
   const rotatedCSRF = response.headers.get("X-CSRF-Token")?.trim()
   if (rotatedCSRF) {
     cachedCSRFToken = rotatedCSRF
+  }
+  if (canRetry && path === "refresh" && response.status === 403 && csrf && readCSRFCookie() && readCSRFCookie() !== csrf) {
+    return identityPayload(path, init, false)
   }
   if (!response.ok) {
     const failure = await readHTTPErrorResponse(response)

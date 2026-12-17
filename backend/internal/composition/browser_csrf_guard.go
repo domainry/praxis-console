@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 
+	identitysdk "github.com/domainry/domainry-identity-sdk"
 	identityhttpapi "github.com/domainry/domainry-identity-sdk/httpapi"
 )
 
@@ -24,14 +25,14 @@ type browserCSRFGuardedAdapter struct {
 	handler http.Handler
 }
 
-func wrapBrowserGatewayWithCSRF(adapter identityhttpapi.Adapter, secure bool, trustedOrigins []string) identityhttpapi.Adapter {
+func wrapBrowserGatewayWithCSRF(adapter identityhttpapi.Adapter, auth identitysdk.Authentication, secure bool, trustedOrigins []string) identityhttpapi.Adapter {
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
 		panic(err)
 	}
 	return &browserCSRFGuardedAdapter{
 		Adapter: adapter,
-		handler: newBrowserCSRFMiddleware(adapter.Handler(), key, secure, trustedOrigins),
+		handler: newBrowserCSRFMiddleware(loginProbe(adapter.Handler(), auth), key, secure, trustedOrigins),
 	}
 }
 
@@ -64,6 +65,12 @@ func newBrowserCSRFMiddleware(next http.Handler, hmacKey []byte, secure bool, tr
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isUnsafeHTTPMethod(r.Method) {
 			if !requestOriginTrusted(r, allowed) {
+				if assertionPost(w, r) {
+					isolated := r.Clone(r.Context())
+					isolated.Header.Del("Cookie")
+					next.ServeHTTP(w, isolated)
+					return
+				}
 				writeCSRFSecurityError(w, http.StatusForbidden, "auth.origin_rejected", "untrusted request origin")
 				return
 			}
@@ -72,6 +79,15 @@ func newBrowserCSRFMiddleware(next http.Handler, hmacKey []byte, secure bool, tr
 				cookieToken := readCookieValue(r, csrfCookieName)
 				headerToken := strings.TrimSpace(r.Header.Get(csrfHeaderName))
 				if !validateBoundCSRFToken(hmacKey, sessionCookieValue, cookieToken, headerToken) {
+					// A restart can invalidate the signature while Identity still owns a live session.
+					// Reject this request. Only a same-origin browser presenting the matching
+					// cookie/header pair may obtain a fresh challenge for a separate refresh.
+					if r.Method == http.MethodPost && normalizeAuthSubpath(r.URL.Path) == "/refresh" &&
+						r.Header.Get("Sec-Fetch-Site") == "same-origin" && r.Header.Get("Origin") != "" &&
+						cookieToken != "" && subtle.ConstantTimeCompare([]byte(cookieToken), []byte(headerToken)) == 1 {
+						w.Header().Set("Cache-Control", "no-store")
+						setBoundCSRFToken(w, hmacKey, sessionCookieValue, secure)
+					}
 					writeCSRFSecurityError(w, http.StatusForbidden, "auth.csrf_invalid", "invalid or missing csrf token")
 					return
 				}
@@ -138,13 +154,17 @@ func (w *csrfResponseWriter) finalize(statusCode int) {
 	if binding == "" {
 		return
 	}
-	token := issueBoundCSRFToken(w.hmacKey, binding)
+	setBoundCSRFToken(w.ResponseWriter, w.hmacKey, binding, w.secure)
+}
+
+func setBoundCSRFToken(w http.ResponseWriter, key []byte, binding string, secure bool) {
+	token := issueBoundCSRFToken(key, binding)
 	w.Header().Set(csrfHeaderName, token)
-	http.SetCookie(w.ResponseWriter, &http.Cookie{
+	http.SetCookie(w, &http.Cookie{
 		Name:     csrfCookieName,
 		Value:    token,
 		Path:     "/",
-		Secure:   w.secure,
+		Secure:   secure,
 		HttpOnly: false,
 		SameSite: http.SameSiteLaxMode,
 	})

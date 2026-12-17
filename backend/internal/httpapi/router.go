@@ -8,6 +8,7 @@ import (
 	domaincatalog "github.com/domainry/praxis-console/internal/domain/modulecatalog"
 	"github.com/domainry/praxis-console/internal/httpapi/consolemonitoring"
 	modulecatalogapi "github.com/domainry/praxis-console/internal/httpapi/modulecatalog"
+	"github.com/domainry/praxis-console/internal/httpapi/workflow"
 )
 
 type projectStatusResponse struct {
@@ -24,6 +25,7 @@ func New(monitoring consolemonitoring.ObservationRecorder) http.Handler {
 	}
 	catalog := modulecatalogapi.NewHandler(modules)
 	router := http.NewServeMux()
+	router.Handle("/api/console/workflows", workflow.New())
 	router.HandleFunc("GET /api/project/status", serveProjectStatus)
 	router.HandleFunc("GET /api/console/modules", catalog.ServeCatalog)
 	router.HandleFunc("POST /api/console/observations", observations.RecordObservation)

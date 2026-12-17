@@ -6,18 +6,21 @@ import type { AuthorizedModuleRoute } from "./useSourceModules"
 
 const providers = {
   organizations: "/organizations", roles: "/roles", members: "/members",
-  workspaces: "/code/resources", models: "/models/catalog", routes: "/models/routes",
+  playgroundWorkspaces: "/code/resources",workspaces: "/code/resources", models: "/models/catalog", routes: "/models/routes",
   connections: "/models/connections", modelSecrets: "/secrets/tenant", modelGrants: "/secrets/tenant",
   gitSecrets: "/secrets/tenant", gitGrants: "/secrets/tenant",
 }
 
 const consumers: Record<string, (keyof typeof providers)[]> = {
+  "/plugins": ["members", "organizations", "roles"],
+  "/usage/tenant": ["members","organizations"],
   "/guard/policies": ["organizations", "roles"], "/guard/detectors": ["organizations", "roles"],
   "/identity/resource-delegations": ["workspaces"],
   "/code/resources": ["members"], "/code/infrastructure": ["members"], "/code/sessions": ["members"],
   "/code/repositories": ["gitSecrets", "gitGrants"], "/code/environments": ["models"],
-  "/usage/policies": ["members"],
-  "/models/connections": ["modelSecrets", "modelGrants"],
+  "/usage/policies": ["members", "roles", "organizations"],
+  "/models/routes": ["playgroundWorkspaces","members","organizations","roles"],
+  "/models/connections": ["modelSecrets", "modelGrants","members","organizations","roles"],
   "/secrets/mine": ["routes", "connections"], "/secrets/tenant": ["routes", "connections"],
 }
 
@@ -44,6 +47,11 @@ export function choiceDirectory(session: IdentitySession, locale: SupportedLocal
         },
       }, kind, signal, parent)
       signal.throwIfAborted()
+      if (kind === "members" || kind === "organizations" || kind === "roles") {
+        return result.map(item => ({
+          ...item, detail: item.detail?.split(" · ").filter(part => part !== item.value).join(" · ") || undefined,
+        }))
+      }
       return result
     }
   }

@@ -1,3 +1,4 @@
+/** @vitest-environment-options {"url":"http://127.0.0.1:31800/"} */
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 
@@ -61,6 +62,7 @@ describe.runIf(Boolean(runtimeOrigin && credentialPath))("real Console and Ident
           if (separator <= 0) continue
           const name = pair.slice(0, separator)
           const value = pair.slice(separator + 1)
+          if (name === "praxis_console_csrf") document.cookie = entry
           if (value) cookies.set(name, value)
           else cookies.delete(name)
         }
@@ -89,13 +91,20 @@ describe.runIf(Boolean(runtimeOrigin && credentialPath))("real Console and Ident
     await user.type(screen.getByLabelText("密码"), credential.initial_password)
     await user.click(screen.getByRole("button", { name: "登录" }))
 
-    expect(await screen.findByRole("heading", { name: /欢迎回来/ })).toBeInTheDocument()
-    expect(await screen.findByRole("button", { name: "打开 单点登录" })).toBeInTheDocument()
+    expect(await screen.findByRole("button", {name:"企业管理"},{timeout:5000})).toBeInTheDocument()
+    expect(screen.queryByRole("link",{name:"企业概览"})).not.toBeInTheDocument()
     expect(requests).toContainEqual({ path: "/api/console/modules", method: "GET", bearer: true, status: 200 })
 
-    const identity = screen.getByRole("button", { name: "组织与权限" })
+    for (const name of ["平台运维"]) {
+      expect(screen.getByRole("heading", { name })).toBeInTheDocument()
+    }
+    for (const name of ["我的工作", "企业管理", "研发管理", "模型管理", "AI 安全", "运行监控", "故障排查", "运维管理"]) {
+      expect(screen.getByRole("button", { name })).toBeInTheDocument()
+    }
+    expect(screen.queryByRole("button", { name: "密钥与服务账号" })).not.toBeInTheDocument()
+    const identity = screen.getByRole("button", { name: "企业管理" })
     const overview = screen.getByRole("button", { name: "运行监控" })
-    await user.click(identity)
+    if(identity.getAttribute("aria-expanded")!=="true") await user.click(identity)
     expect(identity).toHaveAttribute("aria-expanded", "true")
     expect(overview).toHaveAttribute("aria-expanded", "false")
     await user.click(overview)
@@ -104,12 +113,20 @@ describe.runIf(Boolean(runtimeOrigin && credentialPath))("real Console and Ident
     await user.click(overview)
     expect(overview).toHaveAttribute("aria-expanded", "false")
 
+    expect(screen.queryByRole("button", { name: "打开 可信设备" })).not.toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "搜索管理功能" }))
+    await user.type(screen.getByRole("textbox", { name: "搜索管理功能" }), "可信设备")
+    expect(screen.getByRole("button", { name: /^可信设备/ })).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "关闭搜索" }))
+
     cleanup()
     render(<App />)
-    expect(await screen.findByRole("button", { name: "打开 单点登录" })).toBeInTheDocument()
+    expect(await screen.findByRole("button", { name: "企业管理" }, { timeout: 5000 })).toBeInTheDocument()
     expect(requests).toContainEqual({ path: "/api/auth/refresh", method: "POST", bearer: false, status: 200 })
 
     await user.click(screen.getByRole("button", { name: "个人中心" }))
+    expect(screen.getByRole("menuitem", { name: "账号安全" })).toBeInTheDocument()
+    expect(screen.getByRole("menuitem", { name: "可信设备" })).toBeInTheDocument()
     await user.click(screen.getByRole("menuitem", { name: "退出登录" }))
     await screen.findByRole("heading", { name: "登录 Praxis" })
     await waitFor(() => expect(requests.some(({ path, status }) => path === "/api/auth/logout" && status === 204)).toBe(true))

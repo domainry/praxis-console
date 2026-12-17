@@ -32,7 +32,7 @@ func installOwnerModules(options *runtimehost.Options) error {
 		if err != nil {
 			return nil, err
 		}
-		return wrapBrowserGatewayWithCSRF(adapter, consoleProduction(), consoleTrustedOriginsFromEnvironment()), nil
+		return wrapBrowserGatewayWithCSRF(adapter, binding.Authentication(), consoleProduction(), consoleTrustedOriginsFromEnvironment()), nil
 	}
 	options.AuditFactory = auditmodule.NewFactory(auditmodule.Options{})
 	options.MetadataFactory = metadatamodule.NewFactory()

@@ -63,7 +63,7 @@ describe("runnable frontend foundation", () => {
       return new Response(null, { status: 204 })
     })
     render(<StrictMode><App /></StrictMode>)
-    expect(await screen.findByRole("heading", { name: /欢迎回来/ })).toBeInTheDocument()
+    expect(await screen.findByRole("heading", { name: "当前没有可用的管理功能" })).toBeInTheDocument()
     expect(fetchRequest.mock.calls.filter(([input]) => String(input).endsWith("/api/auth/code/exchange"))).toHaveLength(1)
     expect(window.location.pathname).toBe("/")
   })
@@ -189,7 +189,7 @@ describe("runnable frontend foundation", () => {
     await user.type(screen.getByLabelText("密码"), "secret")
     await user.click(screen.getByRole("button", { name: "登录" }))
 
-    expect(await screen.findByRole("heading", { name: "欢迎回来，测试管理员" })).toBeInTheDocument()
+    expect(await screen.findByRole("heading", { name: "当前没有可用的管理功能" })).toBeInTheDocument()
     expect(await screen.findByText("当前没有可用的管理功能")).toBeInTheDocument()
     expect(screen.queryByText(/Source Owner|BFF|31800|tenant-1/)).not.toBeInTheDocument()
     const commandTrigger = screen.getByRole("button", { name: /搜索管理功能/ })
@@ -198,7 +198,7 @@ describe("runnable frontend foundation", () => {
     await waitFor(() => expect(commandInput).toHaveFocus())
     expect(within(screen.getByRole("dialog")).getByRole("status")).toHaveTextContent("搜任务，如邀请成员、查余额")
     await user.keyboard("{ArrowDown}")
-    expect(within(screen.getByRole("dialog")).getByRole("button", { name: /企业概览/ })).toHaveFocus()
+    expect(within(screen.getByRole("dialog")).queryByRole("button", { name: /企业概览/ })).not.toBeInTheDocument()
     await user.keyboard("{Escape}")
     await waitFor(() => expect(screen.getByRole("button", { name: /搜索管理功能/ })).toHaveFocus())
     const header = screen.getByRole("button", { name: /搜索管理功能/ }).closest("header")!
@@ -251,7 +251,7 @@ describe("runnable frontend foundation", () => {
     await user.type(screen.getByLabelText("确认新密码"), "Changed@2026")
     await user.click(screen.getByRole("button", { name: "更新密码并继续" }))
 
-    expect(await screen.findByRole("heading", { name: "欢迎回来，测试管理员" })).toBeInTheDocument()
+    expect(await screen.findByRole("heading", { name: "当前没有可用的管理功能" })).toBeInTheDocument()
     const change = requests.find(({ url }) => url.endsWith("/api/auth/change-password"))
     expect(change?.init?.method).toBe("POST")
     expect(new Headers(change?.init?.headers).get("Authorization")).toBe("Bearer token-1")
@@ -335,11 +335,11 @@ describe("runnable frontend foundation", () => {
     const user = userEvent.setup()
     render(<App />)
 
-    expect(await screen.findByRole("heading", { name: "欢迎回来，测试管理员" })).toBeInTheDocument()
+    expect(await screen.findByRole("heading", { name: "当前没有可用的管理功能" })).toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: "个人中心" }))
     await user.click(screen.getByRole("menuitemradio", { name: "English" }))
 
-    expect(await screen.findByRole("heading", { name: "Welcome back, 测试管理员" })).toBeInTheDocument()
+    expect(await screen.findByRole("heading", { name: "No management areas are available" })).toBeInTheDocument()
     expect(document.documentElement.lang).toBe("en-US")
     expect(window.localStorage.getItem("praxis.console.locale")).toBe("en-US")
     expect(screen.queryByText(/Source Owner|BFF|31800|tenant-1/)).not.toBeInTheDocument()

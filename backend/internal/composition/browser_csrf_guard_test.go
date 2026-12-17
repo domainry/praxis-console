@@ -164,3 +164,47 @@ func TestBrowserCSRFMiddlewareEnforcesOriginRefererAndRotatingSessionBoundCSRF(t
 		t.Fatalf("expected 204 on logout, got %d", logoutRec.Code)
 	}
 }
+
+func TestRefreshAfterConsoleRestart(t *testing.T) {
+	oldKey := []byte("previous process key")
+	key := []byte("current process key")
+	stale := issueBoundCSRFToken(oldKey, "refresh:live")
+	calls := 0
+	handler := newBrowserCSRFMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusOK)
+	}), key, true, nil)
+	send := func(path, site, token, header string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "https://console.example.com/api/auth/"+path, nil)
+		r.Header.Set("Origin", "https://console.example.com")
+		r.Header.Set("Sec-Fetch-Site", site)
+		r.AddCookie(&http.Cookie{Name: "praxis_console_identity_refresh", Value: "live"})
+		r.AddCookie(&http.Cookie{Name: csrfCookieName, Value: token})
+		r.Header.Set(csrfHeaderName, header)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
+	for _, denied := range []*httptest.ResponseRecorder{
+		send("refresh", "cross-site", stale, stale),
+		send("refresh", "same-origin", stale, ""),
+		send("refresh", "same-origin", stale, "other"),
+		send("logout", "same-origin", stale, stale),
+	} {
+		if denied.Code != http.StatusForbidden || len(denied.Result().Cookies()) != 0 {
+			t.Fatal("invalid request received a replacement cookie or was accepted")
+		}
+	}
+	rejected := send("refresh", "same-origin", stale, stale)
+	cookies := rejected.Result().Cookies()
+	if rejected.Code != http.StatusForbidden || calls != 0 || len(cookies) != 1 || cookies[0].Name != csrfCookieName {
+		t.Fatal("stale refresh must not reach Identity and should issue a new CSRF challenge")
+	}
+	fresh := cookies[0].Value
+	if validateBoundCSRFToken(key, "refresh:other", fresh, fresh) {
+		t.Fatal("replacement must remain session-bound")
+	}
+	if send("refresh", "same-origin", fresh, fresh).Code != http.StatusOK || calls != 1 {
+		t.Fatal("fresh challenge did not allow one normal refresh")
+	}
+}

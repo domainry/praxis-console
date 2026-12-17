@@ -12,6 +12,8 @@ const API_ORIGIN = (import.meta.env.VITE_PRAXIS_API_ORIGIN ?? "").replace(/\/$/,
 const SHELL_ORIGIN = window.location.origin
 const NativeHeaders = globalThis.Headers
 const NativeURL = globalThis.URL
+const NativeArrayBuffer = globalThis.ArrayBuffer
+const NativeUint8Array = globalThis.Uint8Array
 const NativeTextEncoder = globalThis.TextEncoder
 const nativeHeaderSet = Headers.prototype.set
 const nativeHeaderForEach = Headers.prototype.forEach
@@ -85,6 +87,24 @@ export async function fetchModuleCatalog(session: IdentitySession): Promise<Cons
   } catch {
     throw new Error("console.module_catalog_invalid")
   }
+}
+
+// Keep the Identity credential inside the shell and send it only to the fixed approval endpoint.
+export async function approveApplicationLogin(session: IdentitySession, request: string, decision?: "allow" | "deny"): Promise<Response> {
+  const generation = targetSessionGeneration
+  const target = await targetAccessSession(session, {
+    audience: "praxis-identity",
+    browser_session_path: "/api/identity/v1/auth",
+    path_prefixes: ["/oauth2/"],
+    methods: ["POST"],
+  }, generation)
+  assertTargetSessionGeneration(generation)
+  if (retiredShellSessions.has(session)) throw new Error("console.module_session_cancelled")
+  return nativeFetch("/oauth2/approve", {
+    method: "POST", redirect: "error", cache: "no-store", credentials: "same-origin",
+    headers: { Authorization: "Bearer " + target.accessToken, "Content-Type": "application/json" },
+    body: nativeJSONStringify({ request, decision }),
+  })
 }
 
 export async function sourceModuleRequest(
@@ -169,10 +189,22 @@ function prepareModuleRequest(binding: ConsoleModuleAPIBinding | undefined, inpu
   }
   const configuredOrigin = new NativeURL(API_ORIGIN || SHELL_ORIGIN, SHELL_ORIGIN)
   if (configuredOrigin.origin !== SHELL_ORIGIN) throw new Error("console.module_request_denied")
-  if (input.init?.body != null && (typeof input.init.body !== "string" || new NativeTextEncoder().encode(input.init.body).byteLength > 128 * 1024)) {
-    throw new Error("console.module_request_denied")
-  }
   const sourceHeaders = new NativeHeaders(input.init?.headers)
+  const body = input.init?.body
+  let preparedBody: string | ArrayBuffer | undefined
+  if (typeof body === "string") {
+    if (new NativeTextEncoder().encode(body).byteLength > 128 * 1024) throw new Error("console.module_request_denied")
+    preparedBody = body
+  } else if (body != null) {
+    if (binding.audience !== "praxis-plugins" || method !== "POST" ||
+        target.pathname !== "/api/plugins-management/v1/packages/upload" ||
+        nativeHeaderGet.call(sourceHeaders, "content-type") !== "application/zip" ||
+        !(body instanceof NativeArrayBuffer)) throw new Error("console.module_request_denied")
+    // Keep a bounded snapshot across the session exchange and any 401 retry.
+    const bytes = new NativeUint8Array(body)
+    if (!bytes.byteLength || bytes.byteLength > 20 * 1024 * 1024) throw new Error("console.module_request_denied")
+    preparedBody = new NativeUint8Array(bytes).buffer
+  }
   const headers = new NativeHeaders()
   let denied = false
   nativeHeaderForEach.call(sourceHeaders, (value: string, name: string) => {
@@ -187,7 +219,7 @@ function prepareModuleRequest(binding: ConsoleModuleAPIBinding | undefined, inpu
     target: `${API_ORIGIN}${target.pathname}${target.search}`,
     method,
     headers,
-    body: input.init?.body as string | undefined,
+    body: preparedBody,
     signal: input.init?.signal,
   }
 }
@@ -426,4 +458,23 @@ function record(value: unknown): value is Record<string, unknown> {
 
 function mediaType(response: Response): string {
   return nativeHeaderGet.call(response.headers, "Content-Type")?.split(";", 1)[0]?.trim().toLowerCase() ?? ""
+}
+
+// Workflow commands stay on the authenticated Console origin, never in a source module.
+export async function workflowRequest<T>(session: IdentitySession, command?: object, signal?: AbortSignal, summary=false): Promise<T> {
+  const headers = new NativeHeaders()
+  nativeHeaderSet.call(headers,"Accept","application/json")
+  nativeHeaderSet.call(headers,"Authorization", "Bearer " + session.access_token)
+  if (command) {
+    nativeHeaderSet.call(headers, "Content-Type","application/json")
+    nativeHeaderSet.call(headers, "Idempotency-Key",crypto.randomUUID())
+  }
+  const response = await nativeFetch(API_ORIGIN + "/api/console/workflows" + (summary?"?summary=pending":""),{
+    method:command ? "POST" : "GET", headers, cache:"no-store",credentials:"omit",redirect:"error",
+    body:command ? nativeJSONStringify(command) : undefined, signal
+  })
+  if (!response.ok) throw new Error(({
+    400:"请核对流程、审批人和表单内容",403:"当前账号无权处理此事项",409:"记录已更新，请刷新后重试",412:"申请人与审批人冲突，请联系管理员调整节点",422:"未配置有效的直属上级，请联系管理员完善组织关系"
+  } as Record<number,string>)[response.status] ?? "工作流服务暂不可用，请稍后重试")
+  return nativeJSONParse(await nativeResponseText.call(response)) as T
 }

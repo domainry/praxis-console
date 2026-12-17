@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react"
-import { ArrowUpRight, BriefcaseBusiness, Building2, Code2, Gauge, Layers3, ShieldCheck, Sparkles } from "lucide-react"
+import { useOverviewFacts, type OverviewContext } from "./overviewFacts"
+
+import { ArrowUpRight, BriefcaseBusiness, Gauge, ShieldCheck, Sparkles } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { SurfaceState } from "@/components/SurfaceState"
@@ -7,10 +8,10 @@ import { shellMessage } from "@/locales"
 import type { SupportedLocale } from "@/modules/contracts"
 import type { NavigationGroup } from "@/navigation"
 
-const groupIcons = { overview: Gauge, identity: Building2, resources: Layers3, development: Code2, security: ShieldCheck }
+import { groupIcons } from "@/modules/workAreas"
 
 export function OverviewPage({
-  groups,
+  session, routes, groups,
   onNavigate,
   locale,
   displayName,
@@ -18,7 +19,7 @@ export function OverviewPage({
   catalogStatus,
   catalogReference,
   retryCatalog,
-}: {
+}: OverviewContext & {
   groups: NavigationGroup[]
   onNavigate: (key: string) => void
   locale: SupportedLocale
@@ -28,116 +29,68 @@ export function OverviewPage({
   catalogReference?: string
   retryCatalog: () => void
 }) {
+  const {facts,reload}=useOverviewFacts({session,routes},catalogStatus==="ready")
+  const label=(key:string)=>{
+    const value=facts[key]
+    const labels=locale==="zh-CN"?["已完成","未完成","无查看权限","暂不可用","核对中"]:locale==="ja-JP"?["完了","未完了","権限なし","取得不可","確認中"]:["Complete","Incomplete","No access","Unavailable","Checking"]
+    return labels[value===true?0:value===false?1:value==="denied"?2:value==="unavailable"?3:4]
+  }
   const managementGroups = groups
     .map((group) => ({ ...group, items: group.items.filter((item) => item.key !== "overview") }))
     .filter((group) => group.items.length > 0)
 
   const authorizedKeys = new Set(managementGroups.flatMap((g) => g.items.map((item) => item.key)))
-  const [liveCounts, setLiveCounts] = useState<{
-    pendingPluginRequests?: number | "error"
-    failedPluginPackages?: number | "error"
-    pendingTopups?: number | "error"
-  }>({})
-
-  const hasPluginsAccess = authorizedKeys.has("plugins-management")
-  const hasUsageAccess = authorizedKeys.has("organization-usage") || authorizedKeys.has("usage-policies")
-
-  useEffect(() => {
-    if (catalogStatus !== "ready" || typeof fetch !== "function") return
-    const controller = new AbortController()
-    const fetchCount = async (url: string, extractor: (data: Record<string, unknown>) => number): Promise<number | "error"> => {
-      try {
-        const res = await fetch(url, { credentials: "include", headers: { Accept: "application/json" }, signal: controller.signal })
-        if (!res.ok) return "error"
-        const data = (await res.json()) as Record<string, unknown>
-        return extractor(data)
-      } catch {
-        return "error"
-      }
-    }
-
-    if (hasPluginsAccess) {
-      void fetchCount("/api/plugins-management/v1/requests?status=pending&page=1&page_size=1", (d) =>
-        typeof d.total === "number" ? d.total : Array.isArray(d.items) ? d.items.length : 0,
-      ).then((v) => {
-        if (!controller.signal.aborted) setLiveCounts((prev) => ({ ...prev, pendingPluginRequests: v }))
-      })
-      void fetchCount("/api/plugins-management/v1/packages/versions", (d) => {
-        const items = Array.isArray(d.items) ? d.items : []
-        return items.filter((item) => (item as Record<string, unknown>).status === "analysis_failed").length
-      }).then((v) => {
-        if (!controller.signal.aborted) setLiveCounts((prev) => ({ ...prev, failedPluginPackages: v }))
-      })
-    }
-    if (hasUsageAccess) {
-      void fetchCount("/api/usage-management/v1/topup-requests?status=pending&page=1&page_size=1", (d) =>
-        typeof d.total === "number" ? d.total : Array.isArray(d.items) ? d.items.length : 0,
-      ).then((v) => {
-        if (!controller.signal.aborted) setLiveCounts((prev) => ({ ...prev, pendingTopups: v }))
-      })
-    }
-    return () => controller.abort()
-  }, [catalogStatus, hasPluginsAccess, hasUsageAccess])
-
-  const formatMetricSummary = (pending?: number | "error", failed?: number | "error", fallback = ""): string => {
-    if (pending === undefined && failed === undefined) return fallback
-    if (pending === "error" || failed === "error") {
-      return locale === "zh-CN" ? "实时统计暂不可用，点击进入核查" : "Live metrics unavailable — click to inspect"
-    }
-    if (failed !== undefined) {
-      return locale === "zh-CN"
-        ? `待审接入 ${pending ?? 0} 项 · 安全分析失败 ${failed} 项`
-        : `${pending ?? 0} pending requests · ${failed} failed analyses`
-    }
-    return locale === "zh-CN"
-      ? `待审追加额度 ${pending ?? 0} 项`
-      : `${pending ?? 0} pending quota top-ups`
-  }
-
+  const metric=(key:string,zh:string,en:string,ja:string)=>[locale==="zh-CN"?zh:locale==="ja-JP"?ja:en,typeof facts[key]==="number"?facts[key]:label(key)].join(" ")
   const actionShortcuts = [
     {
-      key: "plugins-management",
-      visible: hasPluginsAccess,
-      title: locale === "zh-CN" ? "插件待审批与治理" : locale === "ja-JP" ? "プラグイン承認待ち" : "Plugin Approvals & Governance",
-      desc: formatMetricSummary(
-        liveCounts.pendingPluginRequests,
-        liveCounts.failedPluginPackages,
-        locale === "zh-CN" ? "查看待审接入申请、安全分析失败项与已发布插件" : "Review pending requests, failed analyses, and published plugins",
-      ),
+      key: "plugins",
+      visible: authorizedKeys.has("plugins"),
+      title: locale === "zh-CN" ? "插件审批" : locale === "ja-JP" ? "プラグイン承認待ち" : "Plugin Approvals & Governance",
+      desc: metric("requests","待审接入","Pending","承認待ち")+" · "+metric("failures","分析失败","Failed analyses","分析失敗"),
     },
     {
-      key: "model-routes",
-      visible: authorizedKeys.has("model-routes") || authorizedKeys.has("model-connections"),
-      target: authorizedKeys.has("model-routes") ? "model-routes" : "model-connections",
-      title: locale === "zh-CN" ? "模型路由与连接健康" : locale === "ja-JP" ? "モデルルート・接続状態" : "Model Routes & Connections",
-      desc: locale === "zh-CN" ? "核查上游连通性探测、容灾降级链与失效连接" : locale === "ja-JP" ? "疎通確認・フェイルオーバー・失効接続を確認" : "Inspect upstream connectivity probes, failover chains, and revoked connections",
+      key: "models/routes",
+      visible: authorizedKeys.has("models/routes") || authorizedKeys.has("models/connections"),
+      target: authorizedKeys.has("models/routes") ? "models/routes" : "models/connections",
+      title: locale === "zh-CN" ? "模型可用性" : locale === "ja-JP" ? "モデルルート・接続状態" : "Model Routes & Connections",
+      desc: locale === "zh-CN" ? "测试模型连接，检查备用供应商是否可用" : locale === "ja-JP" ? "疎通確認・フェイルオーバー・失効接続を確認" : "Inspect upstream connectivity probes, failover chains, and revoked connections",
     },
     {
-      key: "organization-usage",
-      visible: hasUsageAccess,
-      target: authorizedKeys.has("organization-usage") ? "organization-usage" : "usage-policies",
-      title: locale === "zh-CN" ? "用量趋势与额度风险" : locale === "ja-JP" ? "使用量とクォータリスク" : "Usage Trends & Quota Risk",
-      desc: formatMetricSummary(
-        liveCounts.pendingTopups,
-        undefined,
-        locale === "zh-CN" ? "查看企业/组织共享预算消耗、个人额度与追加申请" : "Monitor shared budgets, member quotas, and top-up approvals",
-      ),
+      key:"usage/policies",visible:authorizedKeys.has("usage/policies"),
+      title:locale==="zh-CN"?"额度追加":locale==="ja-JP"?"追加枠":"Quota top-ups",
+      desc:metric("quota","企业待审批","Pending","承認待ち"),
+    },{
+      key:"access-policies",visible:authorizedKeys.has("access-policies"),
+      title:locale==="zh-CN"?"权限审查":locale==="ja-JP"?"権限レビュー":"Access reviews",
+      desc:metric("access","进行中","Open","進行中"),
+    },{
+      key: "guard/reviews",
+      visible: authorizedKeys.has("guard/reviews"),
+      title: locale === "zh-CN" ? "安全事件复核" : locale === "ja-JP" ? "セキュリティ審査" : "Security Reviews",
+      desc:metric("security","待复核","Pending","審査待ち"),
     },
     {
-      key: "guard-findings",
-      visible: authorizedKeys.has("guard-findings") || authorizedKeys.has("monitoring-incidents"),
-      target: authorizedKeys.has("guard-findings") ? "guard-findings" : "monitoring-incidents",
-      title: locale === "zh-CN" ? "安全复核与运行告警" : locale === "ja-JP" ? "セキュリティ確認とアラート" : "Security Reviews & Alerts",
-      desc: locale === "zh-CN" ? "处理待复核安全事件与服务异常告警" : locale === "ja-JP" ? "未確認のセキュリティイベントとアラートを対応" : "Triage pending security findings and service incidents",
+      key: "monitoring/alerts",
+      visible: authorizedKeys.has("monitoring/alerts"),
+      title: locale === "zh-CN" ? "运行告警" : locale === "ja-JP" ? "運用アラート" : "Operational Alerts",
+      desc:metric("alerts","活跃及未处理（不含抑制）","Active + unprocessed","有効・未処理"),
     },
   ].filter((item) => item.visible)
 
-  const onboardingSteps = [
-    { key: "model-connections", visible: authorizedKeys.has("model-connections") || authorizedKeys.has("model-routes"), target: authorizedKeys.has("model-connections") ? "model-connections" : "model-routes", title: locale === "zh-CN" ? "1. 接入模型供应商" : "1. Connect Model Provider", desc: locale === "zh-CN" ? "一步粘贴 API Key，自动托管密钥并配置路由" : "Paste API key to auto-provision secret and routes" },
-    { key: "code-repositories", visible: authorizedKeys.has("code-repositories"), target: "code-repositories", title: locale === "zh-CN" ? "2. 一键连接代码仓库" : "2. Connect Git Repositories", desc: locale === "zh-CN" ? "粘贴 PAT 自动拉取仓库列表并批量绑定" : "Auto-discover GitHub/GitLab/Gitea repos and bind" },
-    { key: "guard-policies", visible: authorizedKeys.has("guard-policies"), target: "guard-policies", title: locale === "zh-CN" ? "3. 配置安全护栏" : "3. Configure Safety Guardrails", desc: locale === "zh-CN" ? "启用密钥防泄露、PII 脱敏与风险拦截规则" : "Enable leak prevention and risk policies" },
-    { key: "members", visible: authorizedKeys.has("members"), target: "members", title: locale === "zh-CN" ? "4. 批量导入企业成员" : "4. Invite & Import Members", desc: locale === "zh-CN" ? "支持 CSV 批量导入成员并配置 SSO 单点登录" : "Batch import via CSV or configure enterprise SSO" },
-  ].filter((step) => step.visible)
+  const steps = [
+    ["models/connections", "接入第一个模型", "Connect a model", "モデルを接続", "添加密钥 → 选择模型 → 确认价格并发布", "Add a key, choose a model and confirm pricing.", "キー、モデル、料金を確認して公開します。"],
+    ["members", "邀请同事", "Invite teammates", "メンバーを招待", "发送邀请 → 分配角色 → 核对访问范围", "Invite people, assign roles and review access.", "招待後にロールとアクセス範囲を確認します。"],
+    ["usage/policies", "控制团队预算", "Set a team budget", "予算を設定", "选择团队和周期 → 设置额度与提醒", "Choose a scope and period, then set limits and alerts.", "対象と期間を選び、上限と通知を設定します。"],
+    ["code/repositories", "连接代码仓库", "Connect a repository", "リポジトリを接続", "连接代码平台 → 勾选仓库与分支", "Connect a provider and select repositories.", "接続後にリポジトリを選択します。"],
+    ["code/environments", "创建开发环境", "Start a workspace", "開発環境を作成", "选择模板 → 创建并启动 → 打开工作台", "Choose a template, launch and open the workbench.", "テンプレートを選び、起動して開きます。"],
+    ["guard/policies", "保护敏感信息", "Protect sensitive data", "機密情報を保護", "选择安全模板 → 演练效果 → 发布策略", "Choose a template, test it and publish.", "テンプレートをテストして公開します。"],
+  ] as const
+  const onboardingSteps = steps.flatMap(([key, zh, en, ja, detail, detailEn, detailJa]) => {
+    if (!authorizedKeys.has(key)) return []
+    return [{ key, title: locale === "zh-CN" ? zh : locale === "ja-JP" ? ja : en,
+      desc: locale === "zh-CN" ? detail : locale === "ja-JP" ? detailJa : detailEn,
+      tracked: key !== "usage/policies" && key !== "code/environments" }]
+  })
 
   return (
     <div className="workspace-page overview-page">
@@ -154,13 +107,13 @@ export function OverviewPage({
             <section className="management-group" data-group="overview-onboarding">
               <header>
                 <Sparkles aria-hidden="true" />
-                <h3>{locale === "zh-CN" ? "快速接入向导" : locale === "ja-JP" ? "クイックセットアップ" : "Quick Setup Guide"}</h3>
+                <h3>{locale === "zh-CN" ? "快速接入向导" : locale === "ja-JP" ? "クイックセットアップ" : "Quick Setup Guide"}</h3><Button variant="ghost" size="sm" onClick={reload}>{locale==="zh-CN"?"刷新状态":"Refresh"}</Button>
               </header>
               <div>
                 {onboardingSteps.map((step) => (
-                  <Button unstyled type="button" className="management-link" key={step.key} onClick={() => onNavigate(step.target)}>
+                  <Button unstyled type="button" className="management-link" key={step.key} onClick={() => onNavigate(step.key)}>
                     <ArrowUpRight aria-hidden="true" />
-                    <span><strong>{step.title}</strong><small>{step.desc}</small></span>
+                    <span><strong>{step.title}</strong><small>{step.tracked && <b className="guide-progress" data-complete={facts[step.key] === true}>{label(step.key)} · </b>}{step.desc}</small></span>
                   </Button>
                 ))}
               </div>

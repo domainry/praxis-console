@@ -9,6 +9,7 @@ import type { SupportedLocale } from "./contracts"
 
 // Only decorate a route after the signed catalog and capability checks select it.
 const tasks: Record<string, [LucideIcon, ShellMessageKey]> = {
+  "plugins": [Boxes, "task.plugins"],
   "monitoring/overview": [Gauge, "task.monitoring/overview"],
   "monitoring/services": [Server, "task.monitoring/services"],
   "monitoring/capacity": [ChartNoAxesColumn, "task.monitoring/capacity"],

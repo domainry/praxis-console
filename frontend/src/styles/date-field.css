@@ -1,0 +1,77 @@
+praxis-date,
+.px-date {
+  display: block;
+  min-width: 0;
+}
+.px-date .px-date-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  border: 1px solid #b8c9e2;
+  border-radius: 8px;
+  min-height: 40px;
+  background: white;
+  padding: 8px 12px;
+  color: var(--praxis-ink);
+  font-size: 14px;
+  font-weight: 400;
+  cursor: pointer;
+}
+.pj label > .px-date {
+  margin-top: 5px;
+}
+.px-date .px-date-panel {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--praxis-line);
+  border-radius: 12px;
+  box-shadow: 0 8px 30px #17243b26;
+  color: var(--praxis-ink);
+  background: white;
+  max-height: calc(100dvh - 16px);
+  max-width: calc(100vw - 16px);
+  overflow: auto;
+  font-size: 14px;
+  line-height: 1.4;
+  cursor: default;
+}
+.px-date-panel .rdp-root {
+  --rdp-accent-color: #1557d6;
+  --rdp-day-width: min(38px, 11vw);
+  --rdp-day-height: 36px;
+  --rdp-day_button-width: min(36px, 10vw);
+  --rdp-day_button-height: 34px;
+  --rdp-day_button-border-radius: 8px;
+  --rdp-nav-height: 36px;
+}
+.px-date-panel .rdp-selected .rdp-day_button {
+  background: #1557d6;
+  color: white;
+}
+.px-date-panel .rdp-day_button:hover:not(:disabled) {
+  box-shadow: inset 0 0 0 1px #1557d6;
+}
+.px-date-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 6px;
+}
+.px-date .px-date-panel .px-date-bar input {
+  width: 84px;
+  min-height: 34px;
+  height: 34px;
+  margin: 0;
+  text-align: center;
+}
+.px-months {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  width: 256px;
+}

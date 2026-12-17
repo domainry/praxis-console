@@ -1,5 +1,15 @@
+import { keyPages, signingKeys } from "./modules/keyManagement"
+import { observeInspectorLayout } from "./modules/inspectorLayout"
+import {Center} from "./workflow/Center"
+import {ListChecks as ApprovalIcon,Workflow as WorkflowIcon} from "lucide-react"
+import {RequestButton} from "./pages/WorkRequests"
+import {WorkEnvironments} from "./pages/WorkEnvironments"
+import { projectRoutes } from "./pages/projectRoutes"
+import { ProjectPage } from "./pages/ProjectPage"
+import { groupIcons, workAreas } from "./modules/workAreas"
+import {GrantWarnings} from "./GrantWarnings"
 import { type FormEvent, type KeyboardEvent as ReactKeyboardEvent, useEffect, useMemo, useRef, useState } from "react"
-import { Building2, Code2, Gauge, Layers3, LayoutDashboard, Check, ChevronDown, KeyRound, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Search, ShieldCheck, Terminal, UserRound, X } from "lucide-react"
+import { Building2, Check, ChevronDown, KeyRound, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Search, UserRound, X } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -7,8 +17,9 @@ import { AccessibleDialog } from "@/components/AccessibleDialog"
 import { FailureNotice } from "@/components/SurfaceState"
 import { passwordFailureMessage } from "./failure-messages"
 import { authClient, type IdentitySession, type IdentityTenantMembership } from "@/auth-client"
-import { accessibleNavigation, type NavigationGroup, type NavigationGroupKey, type NavigationItem } from "@/navigation"
-import { OverviewPage } from "@/pages/OverviewPage"
+import { type NavigationGroupKey, type NavigationItem } from "@/navigation"
+import { useOverviewFacts } from "@/pages/overviewFacts"
+import { landingPage, modelSections, sourcePage } from "@/modules/workAreas"
 import { AccessDeniedPage } from "@/pages/PlannedOwnerPage"
 import { languageOptions, shellMessage } from "@/locales"
 import { matchesTask } from "@/modules/tasks"
@@ -16,10 +27,10 @@ import { mergeSourceNavigation } from "@/modules/navigation"
 import { SourceModuleCatalogState, SourceModulePage } from "@/modules/SourceModulePage"
 import { useSourceModules } from "@/modules/useSourceModules"
 import type { SupportedLocale } from "@/modules/contracts"
-import { reportConsoleObservation } from "@/monitoring"
+
 
 function currentRoute() {
-  return window.location.hash.replace(/^#\/?/, "").split("?", 1)[0] || "overview"
+  return window.location.hash.replace(/^#\/?/, "")
 }
 
 const navigationFocusableSelector = [
@@ -46,7 +57,7 @@ function readStoredSidebarCollapsed(): boolean {
   } catch { return false }
 }
 
-const groupIcons = { identity: Building2, development: Code2, resources: Layers3, security: ShieldCheck, overview: Gauge }
+
 
 export function EnterpriseShell({
   session,
@@ -61,7 +72,9 @@ export function EnterpriseShell({
   onLocaleChange: (locale: SupportedLocale) => void
   onLogout: () => Promise<void>
 }) {
-  const [route, setRoute] = useState(currentRoute)
+  const [destination, setRoute] = useState(currentRoute)
+  const [requested, routeQuery] = destination.split("?", 2)
+  const keySubject = requested === signingKeys ? new URLSearchParams(routeQuery).get("subject") ?? undefined : undefined
   const [navigationOpen, setNavigationOpen] = useState(false)
   const [sidebarWidth, setSidebarWidth] = useState(readStoredSidebarWidth)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readStoredSidebarCollapsed)
@@ -91,27 +104,64 @@ export function EnterpriseShell({
   const accountTrigger = useRef<HTMLButtonElement>(null)
   const accountPopover = useRef<HTMLDivElement>(null)
   const sourceModules = useSourceModules(session)
-  const baseGroups = useMemo(() => accessibleNavigation(session.default_role, session.permissions, locale), [locale, session.default_role, session.permissions])
+  const manageFlows = session.roles?.some(role=>role.key==="praxis_tenant_administrator") || sourceModules.capabilities.has("workflow.definitions.manage")
   const groups = useMemo(
-    () => mergeSourceNavigation(baseGroups, sourceModules.modules, locale, sourceModules.capabilities),
-    [baseGroups, locale, sourceModules.capabilities, sourceModules.modules],
+    () => workAreas([...mergeSourceNavigation([], sourceModules.modules, locale, sourceModules.capabilities), {key:"identity",label:"",items:[
+      ...projectRoutes(sourceModules.modules,sourceModules.capabilities),
+      ...(sourceModules.modules.length?[{key:"company/approvals",label:"审批中心",icon:ApprovalIcon,sourceOwner:"praxis-console"}]:[]),
+      ...(manageFlows?[{key:"company/workflows",label:"审批流程",icon:WorkflowIcon,sourceOwner:"praxis-console"}]:[]),
+    ]}], locale, sourceModules.routes.has("/code/environments") && sourceModules.capabilities.has("code.environments.manage")),
+    [locale, manageFlows, sourceModules.capabilities, sourceModules.modules,sourceModules.routes],
   )
   const items = useMemo(() => groups.flatMap((group) => group.items), [groups])
-  const menuGroups = useMemo(() => groups.map(group => ({
-    ...group, items: group.items.filter(item => item.key !== "overview"),
-  })).filter(group => group.items.length), [groups])
-  const activeGroup = route === "overview" ? undefined : groups.find((group) => group.items.some((item) => item.key === route))
+  const storageKey = JSON.stringify(["praxis.lastPage",session.tenant_id,session.user.id])
+  const home = useMemo(()=>{
+    let last = ""
+    try {last = localStorage.getItem(storageKey) ?? ""} catch {}
+    return landingPage(items,session.default_role,session.roles?.map(role=>role.key)??[],last)
+  },[items,session.default_role,session.roles,storageKey])
+  const templateTab = requested === "engineering/templates" && items.some(item => item.key === "code/resources")
+    && sourceModules.routes.has("/code/environments") && sourceModules.capabilities.has("code.environments.manage")
+  const keyTab = keyPages.includes(requested) && sourceModules.routes.has("/" + requested)
+    ? items.find(item => keyPages.includes(item.key)) : undefined
+  const modelSection = modelSections.find(section => section.pages.includes(requested) && sourceModules.routes.has("/"+requested))
+  const modelTab = modelSection && items.find(item => modelSection.pages.includes(item.key))
+  const route = templateTab ? "code/resources" : keyTab?.key ?? modelTab?.key ?? (requested || home)
+  const hints:Record<string,string>={
+    "members":"可为成员分配开发机、设置仓库权限或办理离职。",
+    "models/connections":"连接供应商后，选择模型并确认价格和使用范围。",
+    "code/repositories":"在「Git 平台连接」页签添加账号，然后同步仓库并分配访问权限。",
+    "guard/policies":"从企业安全模板开始，在演练沙箱确认效果后再发布。",
+  }
+  const {facts} = useOverviewFacts({session,routes:sourceModules.routes},sourceModules.status==="ready",route)
+  const [inboxCount,countApprovals]=useState<number>()
+  const approvals=route==="company/approvals"&&inboxCount!==undefined?inboxCount:
+    typeof facts.workflow==="number"?facts.workflow:0
+  useEffect(()=>{
+    countApprovals(undefined)
+    const update=(event:Event)=>countApprovals((event as CustomEvent<number>).detail)
+    window.addEventListener("praxis-approval-count",update)
+    return ()=>window.removeEventListener("praxis-approval-count",update)
+  },[session.tenant_id,session.user.id,route])
+  const badges:Record<string,unknown> = {"guard/reviews":facts.security, plugins:facts.requests,"usage/tenant":facts.quota,"usage/policies":facts.quota,"access-policies":facts.access,"company/approvals":approvals}
+  useEffect(()=>{
+    if(!route || sourceModules.status!=="ready" || !items.some(i=>i.key===route)) return
+    try {localStorage.setItem(storageKey,route)} catch {}
+  },[route,sourceModules.status,items,storageKey])
+  const menuGroups = useMemo(() => groups.filter(group => group.key !== "overview" && group.key !== "account"), [groups])
+  const accountItems = groups.find(group => group.key === "account")?.items
+  const activeGroup = groups.find((group) => group.items.some((item) => item.key === route))
   const activeGroupKey = activeGroup?.key ?? null
   const [expandedGroup, setExpandedGroup] = useState(activeGroupKey)
-  const pageLabel = items.find((item) => item.key === route)?.label
+  const currentItem = items.find(item => item.key === route)
+  const pageLabel = currentItem?.label
     ?? shellMessage(locale, sourceModules.status === "ready" ? "access.eyebrow" : "product.subtitle")
-  const accountSecurityAvailable = sourceModules.routes.has("/identity/account-security")
   const displayName = session.user.name || session.user.email || shellMessage(locale, "role.member")
   const roles = roleSummary(session, locale)
   const tenantMemberships = session.tenant_memberships ?? []
   const currentTenant = tenantMemberships.find((membership) => membership.tenant_id === session.tenant_id)
-  const tenantLabel = currentTenant?.label || shellMessage(locale, "organization.defaultName")
-  const mobileItems = ["overview", "usage/me", "secrets/mine"]
+  const tenantLabel = (tenantMemberships.length === 1 && currentTenant?.label === session.tenant_id ? undefined : currentTenant?.label) || shellMessage(locale, "organization.defaultName")
+  const mobileItems = [...new Set([home, "usage/me"])]
     .map((key) => items.find((item) => item.key === key))
     .filter((item): item is NavigationItem => Boolean(item))
 
@@ -146,73 +196,12 @@ export function EnterpriseShell({
     window.addEventListener("pointerup", onUp)
   }
 
-  useEffect(() => {
-    let resizeObserver: ResizeObserver | undefined
-    const findListCard = (): HTMLElement | null => {
-      const mount = document.querySelector(".source-module-mount")
-      const pageRoot = mount?.querySelector<HTMLElement>(":scope > :is(main, section, div)")
-      if (!pageRoot) return null
-      const candidates = Array.from(
-        pageRoot.querySelectorAll<HTMLElement>(":scope > :not(header):not(.pi-inline-error):not(.pc-success):not([role='status'])"),
-      ).filter((el) => el.offsetHeight > 40)
-      if (!candidates.length) return null
-      // Prefer the primary table/workspace card if there are multiple sections (e.g. summary strip + table card)
-      return candidates.find((el) => el.querySelector("table, [data-praxis-records], .pi-org-layout, .pi-org-workspace")) ?? candidates[0]
-    }
-    const syncInspectorRect = () => {
-      if (document.documentElement.dataset.praxisInspectorOpen !== "true") return
-      const card = findListCard()
-      const mount = document.querySelector(".source-module-mount")
-      const header = mount?.querySelector<HTMLElement>(":scope > :is(main, section, div) > header")
-      let top = 136
-      let height = Math.max(240, window.innerHeight - top - 24)
-      if (card) {
-        const rect = card.getBoundingClientRect()
-        top = Math.max(72, Math.min(280, Math.round(rect.top)))
-        const maxH = Math.max(240, window.innerHeight - top - 24)
-        height = Math.round(Math.min(maxH, Math.max(200, rect.height)))
-      } else if (header) {
-        const rect = header.getBoundingClientRect()
-        if (rect.bottom >= 72 && rect.bottom <= 240) top = Math.round(rect.bottom + 14)
-        height = Math.max(240, window.innerHeight - top - 24)
-      }
-      document.documentElement.style.setProperty("--praxis-inspector-top", `${top}px`)
-      document.documentElement.style.setProperty("--praxis-inspector-height", `${height}px`)
-    }
-    const attachResizeObserver = () => {
-      resizeObserver?.disconnect()
-      if (document.documentElement.dataset.praxisInspectorOpen !== "true" || typeof ResizeObserver === "undefined") return
-      const card = findListCard()
-      if (card) {
-        resizeObserver = new ResizeObserver(syncInspectorRect)
-        resizeObserver.observe(card)
-      }
-      syncInspectorRect()
-    }
-    const observer = new MutationObserver(() => {
-      attachResizeObserver()
-      window.requestAnimationFrame(attachResizeObserver)
-    })
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-praxis-inspector-open"] })
-    window.addEventListener("resize", syncInspectorRect)
-    window.addEventListener("scroll", syncInspectorRect, { passive: true })
-    attachResizeObserver()
-    return () => {
-      observer.disconnect()
-      resizeObserver?.disconnect()
-      window.removeEventListener("resize", syncInspectorRect)
-      window.removeEventListener("scroll", syncInspectorRect)
-    }
-  }, [route])
+  useEffect(observeInspectorLayout, [route])
 
   useEffect(() => {
     document.title = `${pageLabel} · Praxis`
     return () => { document.title = "Praxis Enterprise Console" }
   }, [pageLabel])
-
-  useEffect(() => {
-    if (route === "overview") void reportConsoleObservation(session, "page_availability", "succeeded")
-  }, [route, session])
 
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return
@@ -490,20 +479,18 @@ export function EnterpriseShell({
         inert={compactNavigation && !navigationOpen ? true : undefined}
         role={compactNavigation && navigationOpen ? "dialog" : undefined}
       >
-        <div className="sidebar-brand"><span className="brand-mark">P</span><div><strong>{shellMessage(locale, "product.name")}</strong><small>{shellMessage(locale, "product.subtitle")}</small></div>{!compactNavigation && <button type="button" className="sidebar-collapse-btn" title={locale === "zh-CN" ? "收起菜单栏" : locale === "ja-JP" ? "メニューを折りたたむ" : "Collapse sidebar"} aria-label={locale === "zh-CN" ? "收起菜单栏" : locale === "ja-JP" ? "メニューを折りたたむ" : "Collapse sidebar"} onClick={() => setSidebarCollapsed(true)}><PanelLeftClose size={16} aria-hidden="true" /></button>}<Button className="sidebar-close hidden max-[899px]:inline-flex" variant="ghost" size="icon" aria-label={shellMessage(locale, "navigation.close")} onClick={() => setNavigationOpen(false)}><X /></Button></div>
+        <div className="sidebar-brand"><span className="brand-mark">P</span><div><strong>{shellMessage(locale, "product.name")}</strong><small>{shellMessage(locale, "product.subtitle")}</small></div>{!compactNavigation && <Button unstyled type="button" className="sidebar-collapse-btn" title={locale === "zh-CN" ? "收起菜单栏" : locale === "ja-JP" ? "メニューを折りたたむ" : "Collapse sidebar"} aria-label={locale === "zh-CN" ? "收起菜单栏" : locale === "ja-JP" ? "メニューを折りたたむ" : "Collapse sidebar"} onClick={() => setSidebarCollapsed(true)}><PanelLeftClose size={16} aria-hidden="true" /></Button>}<Button className="sidebar-close hidden max-[899px]:inline-flex" variant="ghost" size="icon" aria-label={shellMessage(locale, "navigation.close")} onClick={() => setNavigationOpen(false)}><X /></Button></div>
         {tenantMemberships.length > 1
           ? <Button unstyled type="button" className="enterprise-switcher" aria-label={shellMessage(locale, "organization.switchAria", { organization: tenantLabel })} onClick={() => { setTenantError(null); setTenantOpen(true) }}><span><Building2 /></span><div><strong>{tenantLabel}</strong><small title={roles}>{roles}</small></div><ChevronDown /></Button>
           : <div className="enterprise-switcher" aria-label={shellMessage(locale, "organization.currentAria")}><span><Building2 /></span><div><strong>{tenantLabel}</strong><small title={roles}>{roles}</small></div></div>}
         <nav className="sidebar-scroll">
-          <a className="navigation-home" href="#overview" aria-current={route === "overview" ? "page" : undefined}
-            onClick={() => { setExpandedGroup(null); setNavigationOpen(false) }}>
-            <LayoutDashboard aria-hidden="true" />{shellMessage(locale, "group.overview")}
-          </a>
-          {menuGroups.map((group) => {
+          {menuGroups.map((group, index) => {
             const GroupIcon = groupIcons[group.key]
             const expanded = expandedGroup === group.key
             return (
               <section className="navigation-group" data-current={activeGroup?.key === group.key} key={group.key}>
+                {group.section && group.section !== menuGroups[index - 1]?.section &&
+                  <h2 className="navigation-section-title">{group.section}</h2>}
                 <Button unstyled type="button" className="navigation-group-trigger"
                   aria-controls={expanded ? "section-" + group.key : undefined}
                   aria-expanded={expanded} onClick={() => toggleGroup(group.key)}>
@@ -512,11 +499,13 @@ export function EnterpriseShell({
                 {expanded && <div id={"section-" + group.key} className="navigation-group-links">
                   {group.items.map((item) => {
                     const Icon = item.icon
+                    const count=badges[item.key]
                     return (
                       <a key={item.key} href={`#${item.key}`} onClick={() => setNavigationOpen(false)}
                         title={item.hint} aria-current={route === item.key ? "page" : undefined}>
                         <Icon aria-hidden="true" />
                         <span>{item.label}</span>
+                        {typeof count==="number" && count>0 && <strong className="nav-count">{count}</strong>}
                         {item.status === "planned" && <small>{shellMessage(locale, "navigation.planned")}</small>}
                       </a>
                     )
@@ -544,7 +533,7 @@ export function EnterpriseShell({
       <div className="enterprise-main">
         <header className="enterprise-topbar">
           <Button ref={menuToggle} className="menu-toggle hidden max-[899px]:inline-flex" variant="ghost" size="icon" aria-label={shellMessage(locale, "navigation.open")} aria-controls="primary-navigation" aria-expanded={navigationOpen} onClick={() => setNavigationOpen(true)}><Menu /></Button>
-          <div className="breadcrumb">{!compactNavigation && sidebarCollapsed && <button type="button" className="sidebar-expand-btn" title={locale === "zh-CN" ? "展开菜单栏" : locale === "ja-JP" ? "メニューを展開" : "Expand sidebar"} aria-label={locale === "zh-CN" ? "展开菜单栏" : locale === "ja-JP" ? "メニューを展開" : "Expand sidebar"} onClick={() => setSidebarCollapsed(false)}><PanelLeftOpen size={16} aria-hidden="true" /></button>}<span>{activeGroup && activeGroup.label !== pageLabel ? activeGroup.label : tenantLabel}</span><strong>{pageLabel}</strong></div>
+          <div className="breadcrumb">{!compactNavigation && sidebarCollapsed && <Button unstyled type="button" className="sidebar-expand-btn" title={locale === "zh-CN" ? "展开菜单栏" : locale === "ja-JP" ? "メニューを展開" : "Expand sidebar"} aria-label={locale === "zh-CN" ? "展开菜单栏" : locale === "ja-JP" ? "メニューを展開" : "Expand sidebar"} onClick={() => setSidebarCollapsed(false)}><PanelLeftOpen size={16} aria-hidden="true" /></Button>}<span>{activeGroup && activeGroup.label !== pageLabel ? activeGroup.label : tenantLabel}</span><strong>{pageLabel}</strong></div>
           <div className="topbar-actions">
             <div ref={commandContainer} className={commandOpen ? "topbar-search is-open" : "topbar-search"}>
               {!commandOpen ? (
@@ -592,15 +581,15 @@ export function EnterpriseShell({
                 </div>
               )}
             </div>
-            <a className="workbench-link" href="/code/" title={shellMessage(locale, "workbench.open")}>
-              <Terminal aria-hidden="true" />
-              <span>{shellMessage(locale, "workbench.open")}</span>
-            </a>
             <div className="account-menu">
               <Button unstyled ref={accountTrigger} className="account-trigger" type="button" aria-label={shellMessage(locale, "account.trigger")} aria-haspopup="menu" aria-controls="account-popover" aria-expanded={accountOpen} onClick={() => setAccountOpen((open) => !open)}><span>{displayName.slice(0, 1).toUpperCase()}</span><div><strong>{displayName}</strong></div><ChevronDown /></Button>
               {accountOpen && <div ref={accountPopover} id="account-popover" className="account-popover" role="menu" aria-label={shellMessage(locale, "account.menu")}>
                 <div className="account-profile" role="presentation"><UserRound /><span><strong>{displayName}</strong>{session.user.email && <small>{session.user.email}</small>}<small>{roles}</small></span></div>
-                {accountSecurityAvailable && <Button unstyled type="button" role="menuitem" onClick={() => { setAccountOpen(false); navigate("identity/account-security") }}><ShieldCheck />{shellMessage(locale, "account.security")}</Button>}
+                {accountItems?.map(({ key, label, icon: Icon }) => (
+                  <Button key={key} unstyled type="button" role="menuitem" onClick={() => { setAccountOpen(false); navigate(key) }}>
+                    <Icon aria-hidden="true" />{label}
+                  </Button>
+                ))}
                 <Button unstyled type="button" role="menuitem" onClick={openPasswordDialog}><KeyRound />{shellMessage(locale, "account.changePassword")}</Button>
                 <div className="account-language" role="presentation">
                   <span>{shellMessage(locale, "account.language")}</span>
@@ -611,18 +600,20 @@ export function EnterpriseShell({
             </div>
           </div>
         </header>
-        <main className={`enterprise-content${sourceModules.routes.has(`/${route}`) ? " enterprise-content-native" : ""}`}>{tenantSwitching
+        {!tenantSwitching && <GrantWarnings key={session.tenant_id+"-"+session.user.id} session={session} routes={sourceModules.routes} locale={locale}/>}
+        {!tenantSwitching && locale==="zh-CN" && facts[route]===false && hints[route] && <p className="setup-hint">{hints[route]}</p>}
+        <main className={`enterprise-content${sourceModules.routes.has(`/${sourcePage(route)}`) ? " enterprise-content-native" : ""}`}>
+          {tenantSwitching
           ? <div className="source-module-state" role="status">{shellMessage(locale, "tenant.switching")}</div>
           : renderPage(
-          route,
+          templateTab ? "engineering/templates" : keyTab || modelTab ? requested : route,
           session,
           navigate,
           items.some((item) => item.key === route),
           sourceModules,
           locale,
-          groups,
-          displayName,
-          tenantLabel,
+          home,
+          keySubject,
         )}</main>
       </div>
 
@@ -723,17 +714,31 @@ function renderPage(
   accessible: boolean,
   catalog: ReturnType<typeof useSourceModules>,
   locale: SupportedLocale,
-  groups: NavigationGroup[],
-  displayName: string,
-  tenantLabel: string,
+  home: string,
+  keySubject?: string,
 ) {
-  if (route === "overview") return <OverviewPage groups={groups} onNavigate={navigate} locale={locale} displayName={displayName} organization={tenantLabel} catalogStatus={catalog.status} catalogReference={catalog.reference} retryCatalog={catalog.retry} />
-  const sourceModule = catalog.routes.get(`/${route}`)
-  if (sourceModule) return <SourceModulePage routes={catalog.routes} module={sourceModule.module} route={sourceModule.route} session={session} locale={locale} />
+  const delegation=catalog.routes.get("/identity/resource-delegations")
+  if((route==="code/environments" || route==="work/repositories") && accessible && catalog.capabilities.has("code.workspaces.read")){
+    return <WorkEnvironments key={session.tenant_id+"-"+session.user.id+"-"+route} page={route} session={session} modules={catalog.modules}
+      delegation={delegation&&<SourceModulePage key="delegation" page="identity/resource-delegations" {...delegation} routes={catalog.routes} session={session} locale={locale}/>}/>
+  }
+  if(route==="usage/me"&&accessible&&catalog.routes.has("/usage/me")&&projectRoutes(catalog.modules,catalog.capabilities).some(p=>p.key==="work/requests")){
+    return <SourceModulePage page={route} {...catalog.routes.get("/usage/me")!} routes={catalog.routes} session={session} locale={locale}
+      quotaActions={({history, openHistory}) => <RequestButton kind="quota" historySlot={history} openHistory={openHistory} key={session.tenant_id+session.user.id} session={session} modules={catalog.modules}/>} />
+  }
+  if (accessible && catalog.status==="ready" && (route==="company/approvals"||route==="company/workflows"))
+    return <Center key={[session.tenant_id,session.user.id,route].join("/")} session={session} modules={catalog.modules} config={route==="company/workflows"}/>
+  const project = projectRoutes(catalog.modules,catalog.capabilities).find(item => item.key === route)
+  if (project && accessible && catalog.status === "ready") return <ProjectPage key={session.tenant_id+"-"+session.user.id+"-"+route} entry={project.label} session={session} modules={catalog.modules}/>
+  if (!route && catalog.status==="ready") return <section className="source-module-state"><h1>{shellMessage(locale,"overview.emptyTitle")}</h1><p>{shellMessage(locale,"overview.emptyDescription")}</p></section>
+  const sourceModule = route === "engineering/templates" && accessible && catalog.routes.has("/code/resources")
+    ? catalog.routes.get("/code/resources")
+    : catalog.routes.get(`/${sourcePage(route)}`)
+  if (sourceModule && (route===sourcePage(route)||accessible)) return <SourceModulePage page={route} keySubject={keySubject} key={JSON.stringify([session.tenant_id,session.user.id,route,keySubject])} routes={catalog.routes} module={sourceModule.module} route={sourceModule.route} session={session} locale={locale} />
   if (!accessible && catalog.status !== "ready") {
     return <SourceModuleCatalogState locale={locale} reference={catalog.reference} retry={catalog.retry} />
   }
-  return <AccessDeniedPage locale={locale} onReturn={() => navigate("overview")} />
+  return <AccessDeniedPage locale={locale} onReturn={() => navigate(home)} />
 }
 
 function roleLabel(role: string, locale: SupportedLocale, label?: string) {

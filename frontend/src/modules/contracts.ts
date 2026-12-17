@@ -48,6 +48,8 @@ export type ConsoleModuleAPIBinding = {
 export type SourceModuleBrokerRequest = {
   audience: string
   path: string
+  /** The calling dialog presents request failures. Authentication stays global. */
+  errorPresentation?: "inline"
   init?: RequestInit
 }
 
@@ -58,8 +60,12 @@ export type ChoiceReader = Pick<SourceModuleHost, "locale" | "request" | "hasCap
 export type ProvisionSecretGrantInput = {
   name: string
   kind: "provider_api_key" | "bearer_token" | "generic_credential"
+  setupId?: string;
+  savedSecretId?: string;
+  onSecretCreated?: (secretId: string) => void;
+  githubOAuth?:{code:string;verifier:string};
   secretValue: string
-  purpose: "native_model_provider" | "git_repository"
+  purpose: "model_discovery" | "git_discovery"
   connectionKey: string
   connectionRevision?: string
   routeKey?: string
@@ -68,11 +74,26 @@ export type ProvisionSecretGrantInput = {
 }
 
 export type SourceModuleHost = {
+  availablePages?: string[]
+  modelSession?: string
+  initialTab?: string | null
+  openModelPage?(path:string, tab?:string):void
+  openSigningKeys?(subjectId: string): void
+  keyManagement?: { title: string; tabs(node: HTMLDivElement | null): void; subjectId?: string; clearSubject(): void }
+  userId?: string
   choices?: Partial<Record<string, ChoiceSource>>
   locale: SupportedLocale
+  testSSO?(provider:string,domain:string,signal:AbortSignal): Promise<{userId:string,email:string,role:string}>
+  verifyRotation?(kind:"git"|"model",connection:string,secret:string,grant:string,signal:AbortSignal):Promise<void>
   hasCapability(capability: string): boolean
   request(input: SourceModuleBrokerRequest): Promise<Response>
   requestActionAssurance(): Promise<string>
+  issueRouteGrant?(input: {
+    secretId: string; connectionKey: string; connectionRevision: string; routeKey: string; routeRevision: string; requestId?: string;
+  }): Promise<string>;
+  githubClientId?():Promise<string>;
+  authorizeReview?(clientId:string):Promise<{code:string;verifier:string}>;
+  authorizeGitHub?(clientId:string):Promise<{code:string;verifier:string}>;
   provisionSecretGrant?(input: ProvisionSecretGrantInput): Promise<{ secretId: string; grantId: string }>
 }
 

@@ -1,3 +1,4 @@
+import { isConsolePageVisible } from "./pageVisibility"
 import { useCallback, useEffect, useMemo, useState } from "react"
 
 import type { IdentitySession } from "../auth-client"
@@ -11,6 +12,7 @@ export function authorizedModuleRoutes(modules: ConsoleSourceModule[], capabilit
   const values = new Map<string, AuthorizedModuleRoute>()
   for (const module of modules) {
     for (const route of module.routes) {
+      if (!isConsolePageVisible(route.path)) continue
       if (route.required_capabilities.every((capability) => capabilities.has(capability))) values.set(route.path, { module, route })
     }
   }

@@ -45,6 +45,18 @@ afterEach(() => {
 })
 
 describe("Source Owner Fetch Broker", () => {
+  it("approves OAuth with the Identity credential and the browser's request cookie", async () => {
+    const fetch = targetFlow("praxis-identity")
+    vi.stubGlobal("crypto", webcrypto)
+    vi.stubGlobal("fetch", fetch)
+    const { approveApplicationLogin } = await import("./transport")
+    await approveApplicationLogin(session, "pending")
+    const approval = fetch.mock.calls.find(([path]) => path === "/oauth2/approve")
+    expect(approval?.[1]).toMatchObject({ method: "POST", credentials: "same-origin", redirect: "error" })
+    expect(new Headers(approval?.[1]?.headers).get("Authorization")).toBe(`Bearer ${targetToken("praxis-identity")}`)
+    expect(approval?.[1]?.body).toBe(JSON.stringify({ request: "pending" }))
+  })
+
   it("uses PKCE and injects only the exact target-audience token into an allowed request", async () => {
     const trustedFetch = targetFlow("praxis-identity")
     vi.stubGlobal("crypto", webcrypto)
@@ -227,6 +239,36 @@ describe("Source Owner Fetch Broker", () => {
     const paths = trustedFetch.mock.calls.map(([target]) => new URL(String(target), window.location.origin).pathname)
     expect(paths.filter((path) => path === "/api/auth/authorize")).toHaveLength(1)
     expect(paths.some((path) => path.endsWith("/code/exchange") || path.startsWith("/api/identity-management/"))).toBe(false)
+  })
+
+  it("limits binary requests to bounded plugin ZIP uploads and replays the same bytes after refresh", async () => {
+    const audience = "praxis-plugins"
+    const trustedFetch = targetFlow(audience, true)
+    vi.stubGlobal("crypto", webcrypto)
+    vi.stubGlobal("fetch", trustedFetch)
+    const { sourceModuleRequest } = await import("./transport")
+    const plugins: ConsoleSourceModule = {
+      ...module, owner_service: audience, module_key: audience,
+      api_bindings: [{ audience, path_prefixes: ["/api/plugins-management/v1/"], methods: ["GET", "POST"], browser_session_path: "/api/plugins/v1/auth" }],
+    }
+    const path = "/api/plugins-management/v1/packages/upload?kind=skill&update_policy=notify"
+    const bytes = new Uint8Array([80, 75, 3, 4])
+    const init = {method:"POST", headers:{"Content-Type":"application/zip"}, body:bytes.buffer}
+    for (const input of [
+      {path: "/api/plugins-management/v1/catalog", init}, {path, init:{...init, method:"GET"}},
+      {path, init:{...init, headers:{"Content-Type":"application/json"}}},
+      {path, init:{...init, body:new ArrayBuffer(20*1024*1024+1)}},
+      {path, init:{...init, body:"a".repeat(128*1024+1)}},
+    ]) {
+      await expect(sourceModuleRequest(session, plugins, { audience, ...input })).rejects.toThrow("console.module_request_denied")
+    }
+    expect(trustedFetch).not.toHaveBeenCalled()
+    const request = sourceModuleRequest(session, plugins, { audience, path, init })
+    bytes.fill(0)
+    await request
+    const sent = trustedFetch.mock.calls.filter(([url]) => url === path)
+    expect(sent).toHaveLength(2)
+    for (const [, options] of sent) expect(Array.from(new Uint8Array(options?.body as ArrayBuffer))).toEqual([80, 75, 3, 4])
   })
 
   it.each([

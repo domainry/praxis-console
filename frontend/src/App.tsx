@@ -20,6 +20,7 @@ import {
   type IdentityTenantMembership,
 } from "./auth-client"
 import { identityFailureDetails, passwordFailureMessage } from "./failure-messages"
+import { ApplicationLogin, applicationRequest } from "./ApplicationLogin"
 import { EnterpriseShell } from "./EnterpriseShell"
 import { reportConsoleObservation } from "./monitoring"
 
@@ -526,6 +527,7 @@ export default function App() {
     document.documentElement.lang = resolved
     return resolved
   })
+  const [application] = useState(applicationRequest)
   const [identityCallback] = useState(() => window.location.pathname === "/auth/callback")
   const initialAuthentication = useRef<Promise<IdentitySession> | null>(null)
   const initialLocale = useRef(locale)
@@ -601,6 +603,7 @@ export default function App() {
       />
     )
   }
+  if (application) return <ApplicationLogin request={application} session={auth.session} />
   return <EnterpriseShell session={auth.session} locale={locale} onLocaleChange={changeLocale} onSessionChanged={(session) => setAuth({ kind: "authenticated", session })} onLogout={() => logout(auth.session)} />
 }
 

@@ -69,6 +69,7 @@ export default defineConfig(({ mode }) => {
     ...(controlTarget ? {
       "/praxis/modules/praxis-control": { target: controlTarget, changeOrigin: true },
       "/api/control-management": { target: controlTarget, changeOrigin: true },
+      "/api/code/v1/workspaces/": { target: controlTarget, changeOrigin: true },
       "/api/code/v1/auth": { target: controlTarget, changeOrigin: true },
     } : {}),
     ...(pluginsTarget ? {

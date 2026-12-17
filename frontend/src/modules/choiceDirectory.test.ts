@@ -22,6 +22,15 @@ function register(provideChoices: SourceModuleRegistration["provideChoices"]) {
 describe("resource choices across signed modules", () => {
   beforeEach(() => { vi.resetAllMocks() })
 
+  it("keeps budget directory identifiers out of labels and honors source permissions", async () => {
+    const { signal } = new AbortController()
+    const picks = directory(signal, "/usage/policies", new Map([["/members", provider], ["/roles", provider]]))
+    expect(picks.organizations).toBeUndefined()
+    register(async () => [{ value: "member-1", label: "Lin", detail: "lin@example.com · member-1" }])
+    expect(await picks.members(signal)).toEqual([{ value: "member-1", label: "Lin", detail: "lin@example.com" }])
+    expect(picks.roles).toBeTypeOf("function")
+  })
+
   it("requires both a declared consumer and an authorized provider route", () => {
     const { signal } = new AbortController()
     expect(Object.keys(directory(signal, "/models/routes"))).toEqual([])

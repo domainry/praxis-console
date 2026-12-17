@@ -3,6 +3,7 @@ import { Cpu, Users } from "lucide-react"
 
 import type { NavigationGroup } from "../navigation"
 import type { ConsoleSourceModule } from "./contracts"
+import { authorizedModuleRoutes } from "./useSourceModules"
 import { matchesTask } from "./tasks"
 import { mergeSourceNavigation } from "./navigation"
 
@@ -103,4 +104,19 @@ it("finds authorized tasks by goal, translated name or a combination of terms", 
   expect(matchesTask(item, group.label, "MY usage", "zh-CN")).toBe(true)
   expect(matchesTask(item, group.label, "个人  扣费", "zh-CN")).toBe(true)
   expect(matchesTask(item, group.label, "扣费 邀请", "zh-CN")).toBe(false)
+})
+
+it("hides personal secrets from navigation and direct routes while keeping organization secrets", () => {
+  const navigation = ["mine", "tenant"].map((key) => ({
+    ...module.navigation[0]!, key, route: `/secrets/${key}`,
+    required_capabilities: [key === "mine" ? "secret.own.manage" : "secret.tenant.manage"],
+  }))
+  const secrets = {
+    ...module, owner_service: "praxis-secret", navigation,
+    routes: navigation.map(({ route, required_capabilities }) => ({ path: route, export: "Secrets", required_capabilities })),
+  }
+  const permissions = new Set(["secret.own.manage", "secret.tenant.manage"])
+  const groups = mergeSourceNavigation([], [secrets], "zh-CN", permissions)
+  expect(groups.flatMap(group => group.items.map(item => item.key))).toEqual(["secrets/tenant"])
+  expect([...authorizedModuleRoutes([secrets], permissions).keys()]).toEqual(["/secrets/tenant"])
 })

@@ -1,4 +1,14 @@
-import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { navigatePageTabs } from "../components/navigatePageTabs"
+import { keyLabels, keyPages, signingKeys } from "./keyManagement"
+import { delivery, listOwnWorkspaces } from "../pages/projectDelivery"
+import { ProjectPage } from "../pages/ProjectPage"
+import { projectAdmin, workflowTitle } from "../pages/projectRoutes"
+import {rotationVerifier} from "./rotation"
+import { testSSO } from "./ssoTest"
+import { authorizeGitHub } from "./github"
+import { connectionProvisioner, routeGrantIssuer } from "../project-client"
+import { createPortal } from "react-dom"
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import { Button } from "@/components/ui/button"
 import { shellMessage, type ShellMessageKey } from "@/locales"
@@ -11,25 +21,7 @@ import { ModuleAuthorizationError, requestIdentifier, sourceModuleRequest } from
 import { useActionAssuranceBroker } from "./ActionAssuranceBroker"
 import { reportConsoleObservation } from "../monitoring"
 
-function navigatePageTabs(event: KeyboardEvent<HTMLDivElement>) {
-  const tab = event.target
-  if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey ||
-      !(tab instanceof HTMLButtonElement) || !tab.matches('[data-praxis-tabs] > [role="tab"]')) return
-  const tabs = Array.from(tab.parentElement!.querySelectorAll<HTMLButtonElement>(':scope > [role="tab"]:not(:disabled)'))
-  const index = tabs.indexOf(tab)
-  if (index === -1) return
-  let next: number
-  switch (event.key) {
-    case "ArrowLeft": next = (index + tabs.length - 1) % tabs.length; break
-    case "ArrowRight": next = (index + 1) % tabs.length; break
-    case "Home": next = 0; break
-    case "End": next = tabs.length - 1; break
-    default: return
-  }
-  event.preventDefault()
-  tabs[next].focus()
-  if (index !== next) tabs[next].click()
-}
+
 
 type PageFailure = { key: ShellMessageKey; code: string }
 
@@ -54,13 +46,25 @@ function pageFailure(error: unknown, mounting: boolean, entry: string): PageFail
   }
 }
 
-export function SourceModulePage({ module, route, routes, session, locale }: {
+type QuotaSlot = {
+  actions: HTMLDivElement
+  history: HTMLDivElement | null
+  openHistory: () => void
+}
+
+export function SourceModulePage({ page, module, route, routes, session, locale, quotaActions, keySubject }: {
+  keySubject?: string
+  quotaActions?: (slot: QuotaSlot) => ReactNode
+  page?: string
   routes: Map<string, AuthorizedModuleRoute>
   module: ConsoleSourceModule
   route: ConsoleModuleRoute
   session: IdentitySession
   locale: SupportedLocale
 }) {
+  const [keySlot, setKeySlot] = useState<HTMLDivElement | null>(null)
+  const [quotaSlot, setQuotaSlot] = useState<QuotaSlot | null>(null)
+  const hasQuotaActions = !!quotaActions
   const container = useRef<HTMLDivElement>(null)
   const mounted = useRef<MountedSourceModule | undefined>(undefined)
   const moduleLifetime = useRef<AbortSignal>(undefined)
@@ -76,6 +80,10 @@ export function SourceModulePage({ module, route, routes, session, locale }: {
       init: { method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify(body) },
     }, lifetime)
   }, [session, module])
+  const modules = useMemo(() => Array.from(new Set([...routes.values()].map(r => r.module))), [routes])
+  const [task,setTask] = useState<{entry:string; target?:string; users?:string[]}>()
+  const dirty = useRef(false)
+  const [reload,refresh] = useState(0)
   const assurance = useActionAssuranceBroker(session, locale, assuranceTransport)
 
   useEffect(() => {
@@ -91,83 +99,90 @@ export function SourceModulePage({ module, route, routes, session, locale }: {
       if (!active || !container.current) return
       mounting = true
       const secretRoute = routes.get("/secrets/tenant")
-      const provisionSecretGrant = secretRoute && capabilities.has("secret.tenant.manage")
-        ? async (input: {
-          name: string
-          kind: "provider_api_key" | "bearer_token" | "generic_credential"
-          secretValue: string
-          purpose: "native_model_provider" | "git_repository"
-          connectionKey: string
-          connectionRevision?: string
-          routeKey?: string
-          routeRevision?: string
-          expiresInSeconds?: number
-        }) => {
-          const toBase64 = (value: string) => {
-            const bytes = new TextEncoder().encode(value)
-            let bin = ""
-            bytes.forEach((b) => { bin += String.fromCharCode(b) })
-            return btoa(bin)
-          }
-          const idem = (prefix: string) => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
-          const createRes = await sourceModuleRequest(session, secretRoute.module, {
-            audience: "praxis-secret",
-            path: "/api/secret-management/v1/tenant/secrets",
-            init: {
-              method: "POST",
-              headers: {
-                Accept: "application/json",
-                "Content-Type": "application/json",
-                "Idempotency-Key": idem("auto-secret"),
-              },
-              body: JSON.stringify({
-                name: input.name.slice(0, 160),
-                kind: input.kind,
-                secret_value: toBase64(input.secretValue),
-              }),
-            },
-          }, lifetime.signal)
-          const createdBody = await createRes.json().catch(() => ({})) as { secret_id?: string; error?: string }
-          if (!createRes.ok || !createdBody.secret_id) {
-            throw new Error(createdBody.error || `secret_create_failed_${createRes.status}`)
-          }
-          const secretId = createdBody.secret_id
-          const grantRes = await sourceModuleRequest(session, secretRoute.module, {
-            audience: "praxis-secret",
-            path: `/api/secret-management/v1/tenant/secrets/${encodeURIComponent(secretId)}/use-grants`,
-            init: {
-              method: "POST",
-              headers: {
-                Accept: "application/json",
-                "Content-Type": "application/json",
-                "Idempotency-Key": idem("auto-grant"),
-              },
-              body: JSON.stringify({
-                route_key: input.routeKey || input.connectionKey,
-                route_revision: input.routeRevision || "v1",
-                connection_key: input.connectionKey,
-                connection_revision: input.connectionRevision || "v1",
-                purpose: input.purpose,
-                expires_in_seconds: Math.min(86400, Math.max(60, input.expiresInSeconds ?? 86400)),
-              }),
-            },
-          }, lifetime.signal)
-          const grantBody = await grantRes.json().catch(() => ({})) as { grant_id?: string; error?: string }
-          if (!grantRes.ok || !grantBody.grant_id) {
-            throw new Error(grantBody.error || `grant_issue_failed_${grantRes.status}`)
-          }
-          return { secretId, grantId: grantBody.grant_id }
-        }
-        : undefined
+      const provisionSecretGrant = secretRoute && connectionProvisioner(
+        module.owner_service, route.path, capabilities,
+        input => sourceModuleRequest(session, secretRoute.module, input, lifetime.signal),
+      )
       const host: SourceModuleHost = Object.freeze({
         locale,
-        choices: choiceDirectory(session, locale, route.path, routes, capabilities, lifetime.signal),
+        ...(module.owner_service === "praxis-llm-guard" ? {
+          securityPages: ["/guard/policies", "/guard/detectors", "/guard/reviews", "/models/routes", "/usage/tenant", "/plugins", "/code/tool-policy"].filter(path => routes.has(path)),
+        } : {}),
+        ...(["praxis-llm-gateway","praxis-llm-usage"].includes(module.owner_service) ? {
+          modelSession: JSON.stringify([session.tenant_id,session.user.id]),
+          availablePages: ["/models/routes","/models/connections","/models/pricing","/usage/tenant","/usage/policies"].filter(path=>routes.has(path)),
+          initialTab: new URLSearchParams(window.location.hash.split("?")[1]).get("tab"),
+          openModelPage(path:string, tab?:string) {
+            if (active && routes.has(path) && ["/models/routes","/models/connections","/models/pricing","/usage/tenant","/usage/policies"].includes(path))
+              window.location.hash = path.slice(1) + (tab ? "?tab="+encodeURIComponent(tab) : "")
+          },
+        } : {}),
+        ...(route.path === "/service-accounts" && routes.has("/" + signingKeys) ? {
+          openSigningKeys(subjectId: string) {
+            if (active && subjectId) window.location.hash = signingKeys + "?subject=" + encodeURIComponent(subjectId)
+          },
+        } : {}),
+        ...(page && keyPages.includes(page) ? {
+          keyManagement: {
+            title: keyLabels[locale].title, tabs: setKeySlot,
+            subjectId: page === signingKeys ? keySubject : undefined,
+            clearSubject() { if (active) window.location.hash = signingKeys },
+          },
+        } : {}),
+        ...(hasQuotaActions && module.owner_service === "praxis-llm-usage" && page === "usage/me"
+          ? { quotaActionsRef: setQuotaSlot } : {}),
+        ...(module.owner_service==="praxis-llm-usage" && page==="company/quota"?{openTopups:true}:{}),
+        ...(module.owner_service==="praxis-control" ? {
+          ...(route.path === "/code/resources" ? {
+            templatesAvailable: routes.has("/code/environments"),
+            selectResourceTab: (templates: boolean) => { window.location.hash = templates ? "engineering/templates" : "code/resources" },
+          } : {}),
+          view: page==="engineering/templates"?"blueprints":page==="code/environments"?"environments":undefined,
+        }:{}),
+        ...(projectAdmin(capabilities) && routes.has("/code/repositories") &&
+          (module.owner_service === "praxis-identity" && ["/members","/organizations"].includes(route.path) ||
+           module.owner_service === "praxis-control" && route.path === "/code/repositories") ? {
+          openWorkflow(kind:string,target?:string,users?:string[]) {
+            const entry = workflowTitle(route.path,kind)
+            if (active && entry && (target || ["join","batch","records"].includes(kind))) {
+              dirty.current = false
+              setTask({entry,target,users})
+            }
+          },
+        } : {}),
+        ...((module.owner_service === "praxis-control" || module.owner_service === "praxis-plugins") ? {userId: session.user.id} : {}),
+        choices: route.path==="/identity/resource-delegations"&&capabilities.has("code.workspaces.read") ? {
+          async workspaces(cancel:AbortSignal) {
+            const api=delivery(session,modules,AbortSignal.any([lifetime.signal,cancel]),true)
+            const rows=await listOwnWorkspaces(api)
+            return rows.filter(w=>w.status!=="deleting").map((w,index)=>({value:w.workspaceId,label:w.spec.displayName||"工作区 "+(index+1)}))
+          },
+        } : choiceDirectory(session, locale, page === "engineering/templates" ? "/code/environments" : route.path, routes, capabilities, lifetime.signal),
         hasCapability: (candidate: string) => capabilities.has(candidate),
+        ...(module.owner_service === "praxis-identity" && route.path === "/sso" && capabilities.has("auth.providers.setup_check") ? {
+          testSSO: (provider:string,domain:string,signal:AbortSignal) => testSSO(session,provider,domain,AbortSignal.any([signal,lifetime.signal])),
+        } : {}),
+        ...(module.owner_service==="praxis-secret" && route.path==="/secrets/tenant" && capabilities.has("secret.tenant.manage")?{verifyRotation:rotationVerifier(session,routes,capabilities,lifetime.signal)}:{}),
         provisionSecretGrant,
+        ...(module.owner_service==="praxis-control" && route.path==="/code/repositories" ? {
+          authorizeReview: (id:string) => authorizeGitHub(id,lifetime.signal,true),
+        } : {}),
+        ...(secretRoute && provisionSecretGrant && module.owner_service==="praxis-control" ? {
+          githubClientId: async () => {
+            const res = await sourceModuleRequest(session,secretRoute.module,{audience:"praxis-secret",path:"/api/secret-management/v1/tenant-secrets?limit=1"},lifetime.signal)
+            const id = res.ok && res.headers.get("Praxis-GitHub-Client-ID")
+            return typeof id==="string" && /^[a-zA-Z0-9_-]{4,80}$/.test(id) ? id : ""
+          },
+          authorizeGitHub: (id:string) => authorizeGitHub(id,lifetime.signal),
+        } : {}),
+        issueRouteGrant: secretRoute && routeGrantIssuer(
+          module.owner_service, route.path, capabilities,
+          input => sourceModuleRequest(session, secretRoute.module, input, lifetime.signal),
+        ),
         request: async (input) => {
           const path = input.path.split("?")[0]
           const report = (key: Parameters<typeof shellMessage>[1], status?: number, requestID?: string, auth = false) => {
-            if (!active || input.init?.signal?.aborted) return
+            if (!active || input.init?.signal?.aborted || (!auth && input.errorPresentation === "inline")) return
             const reference = [module.owner_service, status && `HTTP ${status}`,
               requestID && `${shellMessage(locale, "password.requestId")} ${requestID}`].filter(Boolean).join(" · ")
             setProblem(current => current?.auth && !auth ? current : {
@@ -220,7 +235,7 @@ export function SourceModulePage({ module, route, routes, session, locale }: {
       mounted.current?.unmount()
       mounted.current = undefined
     }
-  }, [assurance.request, capabilities, locale, module, route, routes, session])
+  }, [hasQuotaActions, keySubject, page, reload, assurance.request, capabilities, locale, module, route, routes, session])
 
   return <section className="source-module-boundary" aria-busy={state === "loading"}>
     {state === "loading" && <div className="source-module-state" role="status"><span className="loading-dot" />{shellMessage(locale, "module.loading")}</div>}
@@ -235,7 +250,23 @@ export function SourceModulePage({ module, route, routes, session, locale }: {
       <span>{problem.message}</span>
       {problem.auth && <Button variant="outline" onClick={() => window.location.reload()}>{shellMessage(locale, "module.retry")}</Button>}
     </div>}
-    <div hidden={problem?.auth} ref={container} onKeyDown={navigatePageTabs} className={state === "ready" ? "source-module-mount" : "source-module-mount is-pending"} />
+    {task && !problem?.auth && <div className="project-workflow">
+      <ProjectPage {...task} onAccountChanged={() => {dirty.current=true}} modules={modules} session={session} onBack={() => {
+        setTask(undefined)
+        if (dirty.current) refresh(n => n+1)
+      }}/>
+    </div>}
+    {keySlot && createPortal(
+      <div role="tablist" data-praxis-tabs aria-label={keyLabels[locale].title} onKeyDown={navigatePageTabs}>
+        {keyPages.map((key, i) => routes.has("/" + key) && (
+          <Button unstyled type="button" role="tab" key={key} aria-selected={key === page} tabIndex={key === page ? 0 : -1}
+            onClick={() => { if (key !== page) window.location.hash = key }}>
+            {keyLabels[locale].tabs[i]}
+          </Button>
+        ))}
+      </div>, keySlot)}
+    {quotaSlot && quotaActions && createPortal(<div className="pj quota-actions">{quotaActions(quotaSlot)}</div>, quotaSlot.actions)}
+    <div hidden={problem?.auth || !!task} style={task ? {display:"none"} : undefined} ref={container} onKeyDown={navigatePageTabs} className={state === "ready" ? "source-module-mount" : "source-module-mount is-pending"} />
     {assurance.dialog}
   </section>
 }

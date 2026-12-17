@@ -1,5 +1,6 @@
 /* A shared contract for independently mounted Console pages. */
-.source-module-mount [data-praxis-tabs] {
+:is(.source-module-mount, .workflow-mode) [data-praxis-tabs],
+.pj .request-tabs {
   display: flex;
   align-items: stretch;
   gap: 24px;
@@ -7,7 +8,8 @@
   border-bottom: 1px solid #dce0e6;
 }
 
-.source-module-mount [data-praxis-tabs] > [role="tab"] {
+:is(.source-module-mount, .workflow-mode) [data-praxis-tabs] > [role="tab"],
+.pj .request-tabs > button {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -33,9 +35,12 @@
   transition: color 150ms ease;
 }
 
-.source-module-mount [data-praxis-tabs] > [role="tab"]:hover { color: var(--praxis-ink); }
-.source-module-mount [data-praxis-tabs] > [role="tab"][aria-selected="true"] { color: var(--praxis-action); }
-.source-module-mount [data-praxis-tabs] > [aria-selected="true"]::after {
+:is(.source-module-mount, .workflow-mode) [data-praxis-tabs] > [role="tab"]:hover,
+.pj .request-tabs > button:hover { color: var(--praxis-ink); }
+:is(.source-module-mount, .workflow-mode) [data-praxis-tabs] > [role="tab"][aria-selected="true"],
+.pj .request-tabs > button[aria-pressed="true"] { color: var(--praxis-action); }
+:is(.source-module-mount, .workflow-mode) [data-praxis-tabs] > [aria-selected="true"]::after,
+.pj .request-tabs > button[aria-pressed="true"]::after {
   content: "";
   position: absolute;
   inset: auto 0 -1px;
@@ -43,13 +48,19 @@
   background: currentColor;
 }
 
-.source-module-mount [data-praxis-tabs] > [role="tab"]:focus-visible {
+:is(.source-module-mount, .workflow-mode) [data-praxis-tabs] > [role="tab"]:focus-visible,
+.pj .request-tabs > button:focus-visible {
   outline: 3px solid var(--praxis-focus);
   outline-offset: -3px;
   border-radius: 6px;
 }
 
 @media (max-width: 620px) {
-  .source-module-mount [data-praxis-tabs] { gap: 6px; margin-bottom: 12px; }
-  .source-module-mount [data-praxis-tabs] > [role="tab"] { flex: 1 1 auto; font-size: 13px; }
+  :is(.source-module-mount, .workflow-mode) [data-praxis-tabs],
+  .pj .request-tabs { gap: 6px; margin-bottom: 12px; }
+  :is(.source-module-mount, .workflow-mode) [data-praxis-tabs] > [role="tab"],
+  .pj .request-tabs > button { flex: 1 1 auto; font-size: 13px; }
 }
+
+.workflow-mode [data-praxis-tabs] { margin: 0 16px; gap: 16px; }
+.workflow-mode [data-praxis-tabs] > [role="tab"] { flex: 1; font-size: 13px; }
