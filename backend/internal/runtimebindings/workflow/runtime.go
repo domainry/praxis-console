@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ import (
 	m "github.com/domainry/domainry-runtime/runtime/domain/workflow/model"
 	policy "github.com/domainry/domainry-runtime/runtime/domain/workflow/policy"
 	w "github.com/domainry/praxis-console/internal/domain/workflow"
+	"github.com/domainry/praxis-console/internal/observability"
 )
 
 // Only the approval surface is exposed. Runtime owns graph validation,
@@ -153,14 +155,40 @@ func (s *Store) start(ctx context.Context, t string, f w.Flow, id string, a w.Ac
 	ps := &processStore{}
 	_, err = app.NewWorkflowProcessEngine(s.dependencies(ps)).Start(requestcontext.WithTenantID(ctx, t), wf, variables(id, r.Title, r.Reason, r.Snapshot.Source, a.ID, r.Value), actor(t, a.ID))
 	if err != nil {
+		errCode := err.Error()
+		if strings.Contains(ps.Process.ErrorCode, "assignee_not_found") {
+			errCode = "assignee_not_found"
+		}
+		observability.LogBizEvent(ctx, nil, slog.LevelError, "praxis-console", "console.workflow.start_failed", map[string]any{
+			"tenant_id":   t,
+			"user_id":     a.ID,
+			"flow_id":     f.ID,
+			"run_id":      id,
+			"stage":       "engine_start",
+			"error_code":  errCode,
+		})
 		if strings.Contains(ps.Process.ErrorCode, "assignee_not_found") {
 			return nil, w.MissingManager
 		}
 		return nil, err
 	}
 	if ps.Process.Status != "waiting" {
+		observability.LogBizEvent(ctx, nil, slog.LevelWarn, "praxis-console", "console.workflow.start_rejected", map[string]any{
+			"tenant_id":      t,
+			"user_id":        a.ID,
+			"flow_id":        f.ID,
+			"run_id":         id,
+			"process_status": ps.Process.Status,
+		})
 		return nil, errors.New("申请必须进入人工审批节点")
 	}
+	observability.LogBizEvent(ctx, nil, slog.LevelInfo, "praxis-console", "console.workflow.started", map[string]any{
+		"tenant_id": t,
+		"user_id":   a.ID,
+		"flow_id":   f.ID,
+		"run_id":    id,
+		"version":   f.Version,
+	})
 	return r, ps.project(r, 0)
 }
 func (s *Store) decide(ctx context.Context, t string, r *w.Run, a w.Actor, c w.Command) error {
@@ -212,10 +240,29 @@ func (s *Store) decide(ctx context.Context, t string, r *w.Run, a w.Actor, c w.C
 		offset := len(ps.Events)
 		_, err := app.NewWorkflowProcessEngine(s.dependencies(&ps)).DecideTask(requestcontext.WithTenantID(ctx, t), task.ID, m.WorkflowTaskDecisionRequest{Decision: decision, Comment: c.Comment}, actor(t, a.ID))
 		if err != nil {
+			observability.LogBizEvent(ctx, nil, slog.LevelError, "praxis-console", "console.workflow.decide_failed", map[string]any{
+				"tenant_id":  t,
+				"user_id":    a.ID,
+				"run_id":     r.ID,
+				"task_id":    task.ID,
+				"decision":   decision,
+				"error_code": err.Error(),
+			})
 			return err
 		}
 		r.Record(a, c)
-		return ps.project(r, offset)
+		projErr := ps.project(r, offset)
+		if projErr == nil {
+			observability.LogBizEvent(ctx, nil, slog.LevelInfo, "praxis-console", "console.workflow.decided", map[string]any{
+				"tenant_id": t,
+				"user_id":   a.ID,
+				"run_id":    r.ID,
+				"task_id":   task.ID,
+				"decision":  decision,
+				"state":     r.State,
+			})
+		}
+		return projErr
 	}
 	return w.Forbidden
 }
