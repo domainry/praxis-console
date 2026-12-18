@@ -15,6 +15,7 @@ import (
 	"github.com/domainry/domainry-monitoring-sdk/contract"
 	"github.com/domainry/domainry-monitoring-sdk/modulehost"
 	"github.com/domainry/domainry-monitoring-sdk/openmetrics"
+	"github.com/domainry/praxis-console/internal/observability"
 )
 
 const (
@@ -130,6 +131,7 @@ func (adapter *Adapter) metrics(response http.ResponseWriter, request *http.Requ
 		writeError(response, request, http.StatusServiceUnavailable, "console.monitoring.metrics_unavailable")
 		return
 	}
+	observability.WriteOTLPMetrics(&output, "praxis-console")
 	response.Header().Set("Content-Type", "application/openmetrics-text; version=1.0.0; charset=utf-8")
 	response.WriteHeader(http.StatusOK)
 	_, _ = response.Write(output.Bytes())
