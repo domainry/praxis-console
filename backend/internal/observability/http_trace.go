@@ -5,8 +5,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -24,6 +26,52 @@ type httpSpanContextKey struct{}
 type HTTPTraceContext struct {
 	TraceID string
 	SpanID  string
+}
+
+type httpTenantSlotKey struct{}
+
+// SetHTTPTraceTenantID records the authenticated tenant ID onto the active HTTP trace context.
+func SetHTTPTraceTenantID(ctx context.Context, tenantID string) {
+	if ctx == nil {
+		return
+	}
+	if slot, ok := ctx.Value(httpTenantSlotKey{}).(*string); ok && slot != nil {
+		trimmed := strings.TrimSpace(tenantID)
+		if trimmed != "" && len(trimmed) <= 64 {
+			*slot = trimmed
+		}
+	}
+}
+
+func extractVerifiedBearerTenantID(authHeader string) string {
+	raw := strings.TrimSpace(authHeader)
+	if len(raw) < 8 || !strings.EqualFold(raw[:7], "Bearer ") {
+		return ""
+	}
+	tok := strings.TrimSpace(raw[7:])
+	parts := strings.Split(tok, ".")
+	if len(parts) != 3 {
+		return ""
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return ""
+	}
+	var claims struct {
+		TenantID string `json:"tenant_id"`
+		TID      string `json:"tid"`
+	}
+	if json.Unmarshal(payload, &claims) != nil {
+		return ""
+	}
+	tid := strings.TrimSpace(claims.TenantID)
+	if tid == "" {
+		tid = strings.TrimSpace(claims.TID)
+	}
+	if len(tid) > 64 {
+		return ""
+	}
+	return tid
 }
 
 func HTTPTraceFromContext(ctx context.Context) (HTTPTraceContext, bool) {
@@ -256,7 +304,9 @@ func WrapHTTPWithTracer(tracer *HTTPTracer, next http.Handler) http.Handler {
 		tp := "00-" + traceID + "-" + spanID + "-01"
 		w.Header().Set("Traceparent", tp)
 
+		tenantSlot := new(string)
 		ctx := context.WithValue(r.Context(), httpSpanContextKey{}, HTTPTraceContext{TraceID: traceID, SpanID: spanID})
+		ctx = context.WithValue(ctx, httpTenantSlotKey{}, tenantSlot)
 		req := r.WithContext(ctx)
 		req.Header.Set("Traceparent", tp)
 
@@ -264,11 +314,16 @@ func WrapHTTPWithTracer(tracer *HTTPTracer, next http.Handler) http.Handler {
 		started := time.Now().UTC()
 		next.ServeHTTP(cw, req)
 
+		tenantID := strings.TrimSpace(*tenantSlot)
+		if tenantID == "" && cw.status < 400 {
+			tenantID = extractVerifiedBearerTenantID(r.Header.Get("Authorization"))
+		}
+
+		if len(tenantID) > 64 {
+			tenantID = ""
+		}
+
 		if tracer != nil && tracer.endpoint != "" {
-			tenantID := strings.TrimSpace(r.Header.Get("X-Tenant-ID"))
-			if len(tenantID) > 64 {
-				tenantID = ""
-			}
 			sp := otlpHTTPSpan{
 				TraceID:      traceID,
 				SpanID:       spanID,
@@ -284,7 +339,14 @@ func WrapHTTPWithTracer(tracer *HTTPTracer, next http.Handler) http.Handler {
 			select {
 			case tracer.queue <- sp:
 			default:
-				tracer.dropped.Add(1)
+				dropped := tracer.dropped.Add(1)
+				if dropped == 1 || dropped%100 == 0 {
+					LogBizEvent(req.Context(), nil, slog.LevelWarn, tracer.serviceName, "otlp.span.dropped", map[string]any{
+						"span_name":     sp.Name,
+						"dropped_total": dropped,
+						"reason":        "exporter_queue_full",
+					})
+				}
 			}
 		}
 	})
