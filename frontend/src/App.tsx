@@ -20,7 +20,7 @@ import {
   type IdentityTenantMembership,
 } from "./auth-client"
 import { identityFailureDetails, passwordFailureMessage } from "./failure-messages"
-import { ApplicationLogin, applicationRequest } from "./ApplicationLogin"
+import { ApplicationLogin, MicroserviceSSOAuthorize, applicationRequest, ssoAuthorizeRequest } from "./ApplicationLogin"
 import { EnterpriseShell } from "./EnterpriseShell"
 import { reportConsoleObservation } from "./monitoring"
 
@@ -528,6 +528,7 @@ export default function App() {
     return resolved
   })
   const [application] = useState(applicationRequest)
+  const [ssoAuthorize] = useState(ssoAuthorizeRequest)
   const [identityCallback] = useState(() => window.location.pathname === "/auth/callback")
   const initialAuthentication = useRef<Promise<IdentitySession> | null>(null)
   const initialLocale = useRef(locale)
@@ -603,6 +604,7 @@ export default function App() {
       />
     )
   }
+  if (ssoAuthorize) return <MicroserviceSSOAuthorize query={ssoAuthorize} />
   if (application) return <ApplicationLogin request={application} session={auth.session} />
   return <EnterpriseShell session={auth.session} locale={locale} onLocaleChange={changeLocale} onSessionChanged={(session) => setAuth({ kind: "authenticated", session })} onLogout={() => logout(auth.session)} />
 }

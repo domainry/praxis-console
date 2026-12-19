@@ -4,6 +4,61 @@ import { useEffect, useRef, useState } from "react";
 import type { IdentitySession } from "./auth-client";
 
 const key = "praxis.oauth.pending";
+const ssoAuthorizeKey = "praxis.sso.authorize";
+
+// Preserve only the strict PKCE SSO authorize parameters across Console login
+// so first-party microservices (e.g. Praxis Knowledge) can complete SSO without
+// hosting their own login page. Console never redirects directly to redirect_uri;
+// it only forwards to same-origin /api/auth/authorize where Praxis Identity
+// validates client_id, exact allowlisted redirect_uri, and PKCE S256.
+export function ssoAuthorizeRequest() {
+  const params = new URLSearchParams(location.search);
+  if (location.pathname === "/" && params.get("sso_authorize") === "1") {
+    const clientID = params.get("client_id")?.trim() || "";
+    const redirectURI = params.get("redirect_uri")?.trim() || "";
+    const state = params.get("state")?.trim() || "";
+    const codeChallenge = params.get("code_challenge")?.trim() || "";
+    const codeChallengeMethod = params.get("code_challenge_method")?.trim() || "";
+    if (
+      clientID &&
+      redirectURI &&
+      state &&
+      codeChallenge &&
+      codeChallengeMethod === "S256"
+    ) {
+      const sanitized = new URLSearchParams({
+        client_id: clientID,
+        redirect_uri: redirectURI,
+        state,
+        code_challenge: codeChallenge,
+        code_challenge_method: codeChallengeMethod,
+      });
+      const serialized = sanitized.toString();
+      sessionStorage.setItem(ssoAuthorizeKey, serialized);
+      return serialized;
+    }
+  }
+  if (location.pathname === "/auth/callback") {
+    return sessionStorage.getItem(ssoAuthorizeKey);
+  }
+  sessionStorage.removeItem(ssoAuthorizeKey);
+  return null;
+}
+
+export function MicroserviceSSOAuthorize({ query }: { query: string }) {
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    sessionStorage.removeItem(ssoAuthorizeKey);
+    location.replace(`/api/auth/authorize?${query}`);
+  }, [query]);
+  return (
+    <main className="loading-screen" role="status">
+      正在通过企业统一身份完成单点登录…
+    </main>
+  );
+}
 
 // Preserve only the opaque request across an external identity provider callback.
 export function applicationRequest() {
